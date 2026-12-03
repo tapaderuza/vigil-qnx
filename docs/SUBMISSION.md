@@ -13,17 +13,21 @@ Vigil: a patient-monitor alarm engine for QNX
 
 ## Tagline
 
-A bedside alarm engine for QNX 8.0: priorities, confirmation delays, and readings that expire instead of lingering.
+A ward alarm engine on QNX 8.0 that stays quiet through the noise and speaks up minutes earlier when a patient is really getting worse.
 
 ## Description (paste into the story box)
 
 ### Inspiration
 
-An alarm that fires late is a failure. An alarm that fires too often is also a failure: alarm fatigue is a
-well-documented hazard on hospital wards, because staff learn to ignore a monitor that cries wolf. And a
-quiet failure is a monitor that keeps showing the last reading after a probe has fallen off. That
-combination of timing, restraint and honesty is exactly what a real-time operating system is for, so we built
-a bedside alarm engine on QNX 8.0.
+Picture a night shift: one nurse, a corridor of beds, and monitors that beep every time a patient coughs or a
+finger moves on a probe. After enough false alarms, people stop running. Alarm fatigue is a well-documented hazard
+on hospital wards for exactly that reason, and it means the one alarm that matters (the patient in bed 1 who has
+been quietly getting worse for an hour) can arrive late or be ignored.
+
+So the job is three things at once. Stay quiet through noise. Speak up early, and loudly, when a patient is really
+declining. And never lie: a monitor that keeps showing the last reading after a probe has fallen off looks calm
+while nobody is being watched. That combination of timing, restraint and honesty is exactly what a real-time
+operating system is for, so we built a ward alarm engine on QNX 8.0.
 
 ### What it does
 
@@ -33,6 +37,11 @@ consciousness, oxygen) over UDP, checks them, and raises alarms with the concept
 * **Priorities and delays.** HIGH, MEDIUM and LOW alarms after the concepts of IEC 60601-1-8. A limit must stay
   violated for a few seconds before an alarm is raised, so one noisy sample never wakes a nurse, and the value must
   stay back in range before it is lowered, with hysteresis so a reading hovering on a limit cannot flicker.
+* **Quiet through noise, and it shows its work.** Every time a value crosses a limit but goes back before the
+  confirmation delay runs out, Vigil counts a noisy reading ridden out: an alarm a monitor without the delay would
+  have sounded. In the bundled synthetic `ward` scenario (six beds, about 19 minutes of simulated time) the engine
+  rode out 77 noisy readings and raised 11 alarms, every one of them for a real decline, desaturation, fault or
+  silent bed. The count is in `/dev/vigil/stats`, in the JSON and on the dashboard.
 * **NEWS2 early warning score (SpO2 scale 1).** In the bundled simulated `deterioration` scenario the first NEWS2 alarm
   comes 3 min 26 s (206 s of simulated time) before the first single-value alarm. If a needed value is missing or
   expired, NEWS2 is shown as not calculable instead of a number.
@@ -61,8 +70,8 @@ kernel pulses.
 ### How we built it
 
 The decision logic (frame decoding, NEWS2, the alarm engine) is portable C11 with no allocation and no QNX
-dependency, so the same sources run in 149 unit checks on a PC and on QNX. A simulator generates synthetic
-patients (a gradual decline, an acute desaturation, a probe fault, a silent bed, a busy ward) and 34 regression
+dependency, so the same sources run in 156 unit checks on a PC and on QNX. A simulator generates synthetic
+patients (a gradual decline, an acute desaturation, a probe fault, a silent bed, a busy ward) and 36 regression
 tests, plus 11 tests for the dashboard's freshness logic assert what a clinician would expect. The QNX layer is a thin set of threads around that core.
 
 ### Challenges and what running on the target taught us

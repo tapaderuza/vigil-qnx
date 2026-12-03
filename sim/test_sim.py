@@ -104,6 +104,22 @@ def test_busy_ward_alarms_each_bed_for_its_own_reason_only():
     assert not [x for x in trs if x.bed in (5, 6) and x.t < 1195]   # the two stable beds stay quiet
 
 
+def test_busy_ward_rides_out_far_more_noise_than_it_raises_alarms():
+    """The confirmation delay is what keeps a ward quiet: in the busy-ward scenario the gaussian noise
+    of the synthetic patients crosses a limit dozens of times, and none of those becomes an alarm."""
+    cp = run(stdin=sim.scenario_text("ward"))
+    m = re.search(r"(\d+) noisy readings ridden out", cp.stderr)
+    assert m, cp.stderr
+    ridden = int(m.group(1))
+    raised = [ln for ln in cp.stdout.splitlines() if TRANSITION.match(ln) and " NONE " in ln.split("->")[0]]
+    assert ridden > 3 * len(raised) > 0, (ridden, len(raised))
+
+
+def test_stable_patients_ride_out_nothing():
+    cp = run(stdin=sim.scenario_text("stable"))
+    assert "0 noisy readings ridden out" in cp.stderr
+
+
 def test_corrupt_frames_are_counted_and_never_reach_the_engine():
     lines = sim.scenario_text("stable", 30).splitlines()
     bad = [ln[:-2] + "00" if i % 5 == 1 else ln for i, ln in enumerate(lines)]
