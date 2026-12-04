@@ -155,6 +155,7 @@ int main(int argc, char **argv)
     if (print_beds) { vg_render_beds(&g_pic, buf, sizeof(buf)); fputs(buf, stdout); }
     if (print_alarms) { vg_render_alarms(&g_pic, &g_engine.cfg, buf, sizeof(buf)); fputs(buf, stdout); }
     if (print_json) { vg_render_json(&g_pic, &g_engine.cfg, buf, sizeof(buf)); fputs(buf, stdout); }
-    fprintf(stderr, "vg-replay: %llu frames (%llu bad)\n", (unsigned long long)g_samples, (unsigned long long)g_bad);
+    fprintf(stderr, "vg-replay: %llu frames (%llu bad), %llu noisy readings ridden out\n", (unsigned long long)g_samples,
+            (unsigned long long)g_bad, (unsigned long long)g_engine.ridden_out);
     return 0;
 }

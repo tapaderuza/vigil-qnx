@@ -228,6 +228,11 @@ function render(lv) {
   const tag = source === "replay" ? "replay" : historic ? "historic · last update " + (panel.lastOkWall === null ? "—" : clock(panel.lastOkWall)) : source;
   $("summary").replaceChildren(document.createTextNode((historic ? "last known: " : "") + (parts.length ? parts.join("  ·  ") : "no active alarms") + (!historic && unscored ? "  ·  some beds not scored" : "")),
     el("br"), dot, document.createTextNode(tag));
+  if (typeof pic.ridden_out === "number" && pic.ridden_out > 0 && !historic) {
+    const q = el("div", "", pic.ridden_out + " noisy reading" + (pic.ridden_out === 1 ? "" : "s") + " ridden out, no alarm sounded");
+    q.id = "quiet"; q.title = "A value crossed a limit but went back before the confirmation delay ran out. A monitor without the delay would have sounded an alarm each time.";
+    $("summary").append(q);
+  }
   if (pic.audio.paused && !historic) { const a = el("div", "", "audio paused " + pic.audio.remaining_s + " s (visual alarms unaffected)"); a.id = "audio"; $("summary").append(a); }
 
   const box = $("beds"); box.replaceChildren();
@@ -264,7 +269,8 @@ function render(lv) {
   const h = pic.health, hl = $("health"); hl.replaceChildren();
   const live = h.cycles > 0, us = (v) => (live ? v + " µs" : "—");
   for (const [v, l] of [[live ? h.period_us / 1000 + " ms" : "—", "period"], [us(h.last_cycle_us), "cycle"], [live ? String(h.overruns) : "—", "late engine wakes"],
-                        [us(h.last_latency_us), "wake latency"], [String(h.samples), "frames"], [String(h.bad_frames), "rejected"]]) {
+                        [us(h.last_latency_us), "wake latency"], [String(h.samples), "frames"], [String(h.bad_frames), "rejected"],
+                        [typeof pic.ridden_out === "number" ? String(pic.ridden_out) : "—", "noise ridden out"]]) {
     const d = el("div"); d.append(el("b", "", v), el("span", "", l)); hl.append(d);
   }
 }

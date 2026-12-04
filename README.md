@@ -15,6 +15,10 @@ Category: *Robotics & Medical*.
 * Raises **alarms by priority** (HIGH, MEDIUM, LOW), after the concepts of IEC 60601-1-8: a condition
   must persist before the alarm is raised (so one noisy sample never wakes a nurse), and must stay
   clear before it is lowered, with value hysteresis so a reading hovering on a limit cannot flicker.
+* **Rides out noise and counts it.** A value that crosses a limit and goes back before the confirmation delay runs
+  out is a *noisy reading ridden out*: an alarm a monitor without the delay would have sounded. The count is in
+  `/dev/vigil/stats` (`noisy_alarms_ridden_out`), the JSON and the dashboard. In the synthetic `ward` scenario: 77
+  ridden out, 11 alarms raised.
 * Computes the **NEWS2** early warning score (Royal College of Physicians, 2017) using **SpO2 scale 1**
   (the scale for patients without hypercapnic respiratory failure; scale 2 is not implemented). If a needed value
   (including consciousness or oxygen) is missing or older than the freshness limit, NEWS2 is shown as
@@ -66,7 +70,7 @@ Alarms that wake a nurse must be explainable and repeatable, so Vigil decides wi
 
 ```bash
 sudo bash scripts/setup-wsl.sh     # Ubuntu 24.04 / WSL2: gcc, QEMU, pytest
-make test                           # 149 C checks + 34 pytest tests + 11 dashboard tests
+make test                           # 156 C checks + 36 pytest tests + 11 dashboard tests
 source ~/qnx800/qnxsdp-env.sh       # QNX SDP 8.0 (free, QNX Everywhere)
 make qnx                            # qcc -Vgcc_ntox86_64 ; QNX_ARCH=aarch64le for the Pi
 bash scripts/qnx-demo.sh ward       # boots QNX in QEMU, runs the tests ON QNX, streams a ward

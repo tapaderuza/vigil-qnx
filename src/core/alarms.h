@@ -86,6 +86,12 @@ typedef struct {
     vg_src_state_t st[VG_MAX_BEDS][VG_SRC_COUNT];
     uint64_t       seq;
     uint64_t       pause_until_ms;
+    /*
+     * Noisy episodes: a physiological violation that went back in range before its onset delay ran
+     * out (counted once per bed and engine cycle, even when it touched several sources). Each one is an
+     * alarm a monitor without a confirmation delay would have sounded.
+     */
+    uint64_t       ridden_out;
 } vg_engine_t;
 
 void vg_engine_init(vg_engine_t *e, const vg_alarm_cfg_t *cfg);
@@ -111,6 +117,7 @@ typedef struct {
     uint64_t      seq, t_ms;
     vg_bed_view_t bed[VG_MAX_BEDS];
     uint32_t      n_high, n_medium, n_low; /* beds by highest level */
+    uint64_t      ridden_out;  /* copy of vg_engine_t.ridden_out: noisy violations that never became alarms */
     vg_level_t    highest;
     uint8_t       audio_paused;
     uint32_t      pause_remaining_s;

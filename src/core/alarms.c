@@ -181,9 +181,15 @@ static vg_level_t level_with_hysteresis(const vg_limits_t *l, double h, double v
 
 static const double k_hyst[VG_PARAM_COUNT] = { 3.0, 1.0, 1.0, 4.0, 0.2 }; /* bpm, %, /min, mmHg, C */
 
-/* Persistence logic shared by every source: raise after `onset`, lower after `clear`. */
-static void update_src(vg_src_state_t *s, vg_level_t want, uint64_t now, uint64_t onset, uint64_t clear)
+/*
+ * Persistence logic shared by every source: raise after `onset`, lower after `clear`.
+ * Returns 1 when a pending raise was abandoned because the value went back before the onset delay
+ * ran out: a noisy violation that never became an alarm.
+ */
+static int update_src(vg_src_state_t *s, vg_level_t want, uint64_t now, uint64_t onset, uint64_t clear)
 {
+    vg_level_t before = s->level;
+    int pending = s->cand > before;
     if (want > s->level) {
         if (s->cand != want) {
             s->cand = want;
@@ -207,6 +213,7 @@ static void update_src(vg_src_state_t *s, vg_level_t want, uint64_t now, uint64_
             s->ok_active = 0;
         }
     }
+    return pending && want <= before;
 }
 
 uint32_t vg_engine_step(vg_engine_t *e, const vg_beds_t *beds, uint64_t now_ms, vg_picture_t *pic,
@@ -274,6 +281,7 @@ uint32_t vg_engine_step(vg_engine_t *e, const vg_beds_t *beds, uint64_t now_ms, 
             }
         }
 
+        int ridden = 0;   /* one noisy episode per bed per cycle, even if it touched several sources (e.g. HR and NEWS2) */
         for (int s = 0; s < VG_SRC_COUNT; s++) {
             vg_src_state_t *st = &e->st[i][s];
             vg_level_t before = st->level;
@@ -285,7 +293,9 @@ uint32_t vg_engine_step(vg_engine_t *e, const vg_beds_t *beds, uint64_t now_ms, 
             int judged = s < VG_PARAM_COUNT ? v->valid[s] : (s == VG_SRC_NEWS2 ? v->news2.valid : 0);
             /* Technical alarms also end as soon as their cause does (probe back on, bed answering). */
             uint64_t clear = !judged || s >= VG_SRC_SENSOR ? 0 : (s == VG_SRC_NEWS2 ? c->news2_clear_ms : c->clear_ms);
-            update_src(st, want[s], now_ms, s >= VG_SRC_SENSOR ? 0 : c->onset_ms, clear);
+            if (update_src(st, want[s], now_ms, s >= VG_SRC_SENSOR ? 0 : c->onset_ms, clear) && s < VG_SRC_SENSOR) {
+                ridden = 1;
+            }
             if (st->level != before && trans != NULL && ntr < max_trans) {
                 trans[ntr].bed = (uint8_t)(i + 1);
                 trans[ntr].src = (uint8_t)s;
@@ -298,12 +308,14 @@ uint32_t vg_engine_step(vg_engine_t *e, const vg_beds_t *beds, uint64_t now_ms, 
             v->src_level[s] = st->level;
             if (st->level > v->level) v->level = st->level;
         }
+        if (ridden) e->ridden_out++;
         v->audible = v->level > VG_LVL_NONE && !pic->audio_paused;
         if (v->level == VG_LVL_HIGH) pic->n_high++;
         else if (v->level == VG_LVL_MEDIUM) pic->n_medium++;
         else if (v->level == VG_LVL_LOW) pic->n_low++;
         if (v->level > pic->highest) pic->highest = v->level;
     }
+    pic->ridden_out = e->ridden_out;
     return ntr;
 }
 
@@ -464,11 +476,11 @@ size_t vg_render_stats(const vg_picture_t *p, char *buf, size_t len)
     for (int i = 0; i < VG_MAX_BEDS; i++) online += p->bed[i].seen && p->bed[i].online;
     sb_printf(&sb, "seq %llu\ncycles %llu\ndeadline_overruns %llu\nperiod_us %u\nlast_cycle_us %u\nmax_cycle_us %u\n"
                    "last_latency_us %u\nmax_latency_us %u\nsamples %llu\nbad_frames %llu\nbeds_online %u\nsubscribers %u\n"
-                   "audio_paused %u\n",
+                   "audio_paused %u\nnoisy_alarms_ridden_out %llu\n",
               (unsigned long long)p->seq, (unsigned long long)p->cycles, (unsigned long long)p->overruns,
               p->period_us, p->last_cycle_us, p->max_cycle_us, p->last_latency_us, p->max_latency_us,
               (unsigned long long)p->samples, (unsigned long long)p->bad_frames, online, p->subscribers,
-              p->audio_paused);
+              p->audio_paused, (unsigned long long)p->ridden_out);
     return sb.pos;
 }
 
@@ -511,9 +523,10 @@ size_t vg_render_json(const vg_picture_t *p, const vg_alarm_cfg_t *c, char *buf,
 {
     SB_INIT(sb, buf, len);
     sb_printf(&sb, "{\"seq\":%llu,\"t_ms\":%llu,\"highest\":\"%s\",\"n_high\":%u,\"n_medium\":%u,\"n_low\":%u,"
-                   "\"audio\":{\"paused\":%s,\"remaining_s\":%u},",
+                   "\"ridden_out\":%llu,\"audio\":{\"paused\":%s,\"remaining_s\":%u},",
               (unsigned long long)p->seq, (unsigned long long)p->t_ms, vg_level_name(p->highest), p->n_high,
-              p->n_medium, p->n_low, p->audio_paused ? "true" : "false", p->pause_remaining_s);
+              p->n_medium, p->n_low, (unsigned long long)p->ridden_out, p->audio_paused ? "true" : "false",
+              p->pause_remaining_s);
     sb_printf(&sb, "\"cfg\":{\"onset_s\":%g,\"clear_s\":%g,\"sensor_s\":%g,\"offline_s\":%g},", c->onset_ms / 1000.0,
               c->clear_ms / 1000.0, c->sensor_ms / 1000.0, c->offline_ms / 1000.0);
     sb_printf(&sb, "\"health\":{\"cycles\":%llu,\"overruns\":%llu,\"period_us\":%u,\"last_cycle_us\":%u,"
