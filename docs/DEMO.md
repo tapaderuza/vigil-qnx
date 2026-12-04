@@ -49,6 +49,13 @@ UDP_PORT=10110 bash scripts/qnx-delivery.sh     # 1:45; writes out/delivery/<sta
 4. **Delivery trial report (QNX 8.0 under QEMU).** Expected against received transitions, none lost. A run describes
    only that run. No timing figures are shown pending the organisers' written answer on the licence.
 
+## Closing scene (new)
+
+After the alarms: the host terminal runs `python3 tools/handover.py --url http://<qnx-ip>:8080 --ai`. The
+handover note appears, worded by the model. Then show the guard working: the same command with a model answer
+that invents a value is rejected and the rule-based note is printed instead. Voice: "At handover, the AI
+writes the note. Code checks every number against the alarm log before a nurse ever reads it."
+
 ## Status
 
 **New since the recording below:** the noise counter (`noisy_alarms_ridden_out`, `ridden_out` in the JSON, the summary

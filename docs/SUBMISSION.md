@@ -42,6 +42,12 @@ consciousness, oxygen) over UDP, checks them, and raises alarms with the concept
   have sounded. In the bundled synthetic `ward` scenario (six beds, about 19 minutes of simulated time) the engine
   rode out 77 noisy readings and raised 11 alarms, every one of them for a real decline, desaturation, fault or
   silent bed. The count is in `/dev/vigil/stats`, in the JSON and on the dashboard.
+* **Shift handover, worded by AI and checked by code.** At the end of a shift `tools/handover.py` turns the
+  engine's alarm log into a bed-by-bed handover note. Plain code extracts the facts (bed, parameter, level,
+  value, minute); a language model may only reword them. Its answer is checked before anyone sees it: every
+  number and bed must be in the log and it may not give advice. Anything else is thrown away and the
+  rule-based note is used instead. The model runs on the host, never on the QNX target, and never decides an
+  alarm. Tested with a stand-in model that tries to invent a value, a bed and advice: all three are caught.
 * **NEWS2 early warning score (SpO2 scale 1).** In the bundled simulated `deterioration` scenario the first NEWS2 alarm
   comes 3 min 26 s (206 s of simulated time) before the first single-value alarm. If a needed value is missing or
   expired, NEWS2 is shown as not calculable instead of a number.
@@ -71,7 +77,7 @@ kernel pulses.
 
 The decision logic (frame decoding, NEWS2, the alarm engine) is portable C11 with no allocation and no QNX
 dependency, so the same sources run in 156 unit checks on a PC and on QNX. A simulator generates synthetic
-patients (a gradual decline, an acute desaturation, a probe fault, a silent bed, a busy ward) and 36 regression
+patients (a gradual decline, an acute desaturation, a probe fault, a silent bed, a busy ward) and 45 regression
 tests, plus 11 tests for the dashboard's freshness logic assert what a clinician would expect. The QNX layer is a thin set of threads around that core.
 
 ### Challenges and what running on the target taught us
