@@ -9,7 +9,9 @@ player is small. Synthetic patients, not a medical device: keep that line visibl
 
 | Time | Label | Screen | Voice-over / caption |
 |---|---|---|---|
-| 0:00 | QNX | Dashboard, bed 01, NEWS2 climbing in the `deterioration` scenario, large | "Bed 01 is getting worse. The early warning score alarms first." |
+| 0:00 | | Black card, white text, typed: "3 a.m. One nurse. Six beds. Every cough sets off a monitor." (no sound effects with real alarm tones) | "On a night shift, the alarm that matters has to get through the noise." |
+| 0:06 | QNX | Dashboard running the `ward` scenario, the summary line "N noisy readings ridden out, no alarm sounded" counting up | "Vigil rides out the noise. Each of these would have been a false alarm." |
+| 0:12 | QNX | Dashboard, bed 01, NEWS2 climbing in the `deterioration` scenario, large | "Bed 01 is getting worse. The early warning score alarms first." |
 | 0:08 | QNX | Same bed, overlay "NEWS2 alarm at 531 s, first single-value alarm at 737 s" | "That is 3 min 26 s of simulated time before any single value alarms." |
 | 0:15 | | Title: "Vigil, a bedside alarm prototype on QNX 8.0. Synthetic patients, not a medical device." | |
 | 0:25 | QNX | Terminal: `uname -a`, `ls /dev/vigil`, `cat /dev/vigil/alarms` | "Vigil runs on QNX 8.0 under QEMU and publishes the ward as files." |
@@ -39,6 +41,7 @@ UDP_PORT=10110 bash scripts/qnx-delivery.sh     # 1:45; writes out/delivery/<sta
 
 ## Gallery captions (four images, English)
 
+0. **A quiet ward (QNX).** The `ward` scenario: 77 noisy readings ridden out, 11 real alarms raised. Synthetic patients.
 1. **Bed 01 on the dashboard (QNX).** NEWS2 alarms 3 min 26 s (simulated time) before the first single-value alarm in
    the `deterioration` scenario. Synthetic patient.
 2. **Connection lost (QNX 8.0).** The panel's own banner, values marked historic, and the time of the last valid update.
@@ -46,7 +49,18 @@ UDP_PORT=10110 bash scripts/qnx-delivery.sh     # 1:45; writes out/delivery/<sta
 4. **Delivery trial report (QNX 8.0 under QEMU).** Expected against received transitions, none lost. A run describes
    only that run. No timing figures are shown pending the organisers' written answer on the licence.
 
+## Closing scene (new)
+
+After the alarms: the host terminal runs `python3 tools/handover.py --url http://<qnx-ip>:8080 --ai`. The
+handover note appears, worded by the model. Then show the guard working: the same command with a model answer
+that invents a value is rejected and the rule-based note is printed instead. Voice: "At handover, the AI
+writes the note. Code checks every number against the alarm log before a nurse ever reads it."
+
 ## Status
+
+**New since the recording below:** the noise counter (`noisy_alarms_ridden_out`, `ridden_out` in the JSON, the summary
+line on the dashboard). Re-record the opening scenes on QNX so the video shows it running on the target, and push
+the new build through `scripts/qnx-demo.sh` so `docs/QNX_RUN.md` covers it.
 
 Recorded on 2026-11-20 from one QNX 8.0 run (QEMU/KVM in WSL2): the panel at `http://127.0.0.1:8080/?clean=1` (the
 `clean` switch hides the engine-timing card so no timing figure appears), `vigil-watch`, the 8-bed integrity case and

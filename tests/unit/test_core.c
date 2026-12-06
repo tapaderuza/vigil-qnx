@@ -161,6 +161,32 @@ static void test_onset_and_release_delays(void)
     CHECK(g_pic.highest == VG_LVL_NONE);
 }
 
+static void test_noisy_readings_are_ridden_out(void)
+{
+    setup();
+    vg_transition_t tr[16];
+    run("1,72,98,14,122,36.8,A,0", 0, 4000, tr, 16);
+    CHECK(g_pic.ridden_out == 0);
+
+    /* One noisy second of heart rate 150 (a moved finger, a cough): no alarm, one episode ridden out. */
+    uint32_t n = run("1,150,98,14,122,36.8,A,0", 5000, 5900, tr, 16);
+    n += run("1,72,98,14,122,36.8,A,0", 6000, 9000, tr, 16);
+    CHECK(n == 0 && g_pic.highest == VG_LVL_NONE);
+    CHECK(g_pic.ridden_out == 1);   /* HR and the NEWS2 score both had a pending raise: still one episode */
+
+    /* A real, sustained violation is not counted: it becomes an alarm. */
+    run("1,150,98,14,122,36.8,A,0", 10000, 14000, tr, 16);
+    CHECK(g_pic.bed[0].src_level[VG_HR] == VG_LVL_HIGH);
+    CHECK(g_pic.ridden_out == 1);
+
+    /* The counter is in /dev/vigil/stats and in the JSON for the dashboard. */
+    char buf[8192];
+    vg_render_stats(&g_pic, buf, sizeof(buf));
+    CHECK(strstr(buf, "noisy_alarms_ridden_out 1\n") != NULL);
+    vg_render_json(&g_pic, &g_eng.cfg, buf, sizeof(buf));
+    CHECK(strstr(buf, "\"ridden_out\":1,") != NULL);
+}
+
 static void test_value_hysteresis_stops_flicker(void)
 {
     setup();
@@ -593,6 +619,7 @@ int main(void)
     RUN(test_news2);
     RUN(test_onset_and_release_delays);
     RUN(test_noise_never_alarms);
+    RUN(test_noisy_readings_are_ridden_out);
     RUN(test_value_hysteresis_stops_flicker);
     RUN(test_priorities);
     RUN(test_sensor_off_is_a_technical_alarm_not_a_stale_number);
