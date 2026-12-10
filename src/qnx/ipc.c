@@ -89,7 +89,8 @@ void *vgd_ingest_thread(void *arg)
 
     char buf[2048];
     for (;;) {
-        ssize_t n = recvfrom(fd, buf, sizeof(buf) - 1, 0, NULL, NULL);
+        /* Read one byte beyond the accepted limit; reject the whole datagram before decoding any prefix. */
+        ssize_t n = recvfrom(fd, buf, sizeof(buf), 0, NULL, NULL);
         if (n < 0) {
             if (errno == EINTR) {
                 continue;
@@ -98,7 +99,11 @@ void *vgd_ingest_thread(void *arg)
             usleep(100000);
             continue;
         }
-        buf[n] = '\0';
+        if (n == 0 || (size_t)n == sizeof(buf)) {
+            atomic_fetch_add(&g_cnt.samples, 1);
+            atomic_fetch_add(&g_cnt.bad_frames, 1);
+            continue;
+        }
         /* One datagram may carry several CR/LF separated frames. */
         char *p = buf;
         while (p < buf + n) {

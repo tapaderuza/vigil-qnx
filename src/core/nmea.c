@@ -55,7 +55,7 @@ vg_nmea_status_t vg_nmea_parse(const char *line, size_t len, vg_nmea_t *out)
     size_t body_len;
     if (star != NULL) {
         body_len = (size_t)(star - line) - 1;
-        if ((size_t)(star - line) + 3 > len) {
+        if ((size_t)(star - line) + 3 != len) {
             return VG_NMEA_ERR_FORMAT; /* need two hex digits after '*' */
         }
         int hi = hexval(star[1]);
@@ -66,6 +66,7 @@ vg_nmea_status_t vg_nmea_parse(const char *line, size_t len, vg_nmea_t *out)
         if (vg_nmea_xor(line + 1, body_len) != (uint8_t)((hi << 4) | lo)) {
             return VG_NMEA_ERR_CHECKSUM;
         }
+        out->checksum_present = 1;
     } else {
         if (out->start == '!') {
             return VG_NMEA_ERR_FORMAT; /* AIS must carry a checksum */
@@ -79,6 +80,9 @@ vg_nmea_status_t vg_nmea_parse(const char *line, size_t len, vg_nmea_t *out)
         return VG_NMEA_ERR_LENGTH;
     }
 
+    if (memchr(line + 1, '\0', body_len) != NULL) {
+        return VG_NMEA_ERR_FORMAT;
+    }
     memcpy(out->buf, line + 1, body_len);
     out->buf[body_len] = '\0';
 

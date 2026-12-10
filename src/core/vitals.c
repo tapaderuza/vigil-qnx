@@ -15,12 +15,30 @@ static const double k_max[VG_PARAM_COUNT] = { 300.0, 100.0, 100.0, 400.0, 45.0 }
 const char *vg_param_name(int p) { return (p >= 0 && p < VG_PARAM_COUNT) ? k_name[p] : "?"; }
 const char *vg_param_unit(int p) { return (p >= 0 && p < VG_PARAM_COUNT) ? k_unit[p] : ""; }
 
+static int positive_u32(const char *text, uint32_t *out)
+{
+    uint32_t value = 0;
+    for (; *text; text++) {
+        if (*text < '0' || *text > '9') return 0;
+        uint32_t digit = (uint32_t)(*text - '0');
+        if (value > (UINT32_MAX - digit) / 10u) return 0;
+        value = value * 10u + digit;
+    }
+    *out = value;
+    return value != 0;
+}
+
 int vg_sample_parse(const vg_nmea_t *s, vg_sample_t *out)
 {
-    if (s == NULL || out == NULL || s->start != '$' || !vg_nmea_is(s, "VIT") || s->nfields < 9) {
+    if (s == NULL || out == NULL || s->start != '$' || !s->checksum_present || !vg_nmea_is(s, "VIT") ||
+        (s->nfields != 9 && s->nfields != 11)) {
         return 0;
     }
     memset(out, 0, sizeof(*out));
+    if (s->nfields == 11 && (!positive_u32(s->field[9], &out->epoch) ||
+                             !positive_u32(s->field[10], &out->sequence))) {
+        return 0;
+    }
     long bed;
     if (!vg_nmea_field_int(s, 1, &bed) || bed < 1 || bed > VG_MAX_BEDS) {
         return 0;

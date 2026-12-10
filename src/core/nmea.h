@@ -25,6 +25,7 @@ typedef enum {
 } vg_nmea_status_t;
 
 typedef struct {
+    uint8_t checksum_present;
     char        buf[VG_NMEA_MAX_LEN + 1]; /* body copy; fields are NUL-terminated in place */
     const char *field[VG_NMEA_MAX_FIELDS];
     int         nfields;

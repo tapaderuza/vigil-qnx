@@ -556,6 +556,38 @@ static void test_config(void)
     CHECK(d.lim[VG_HR].high_med == c.lim[VG_HR].high_med && d.onset_ms == c.onset_ms);
 }
 
+static void test_ordered_sources(void)
+{
+    setup();
+    vg_sample_t sample;
+    const char *unsigned_frame = "$VGVIT,1,72,98,14,122,36.8,A,0";
+    vg_nmea_t nmea;
+    CHECK(vg_nmea_parse(unsigned_frame, strlen(unsigned_frame), &nmea) == VG_NMEA_OK);
+    CHECK(!vg_sample_parse(&nmea, &sample));
+    CHECK(!frame("1,72,98,14,122,36.8,A,0,1", &sample));
+    CHECK(!frame("1,72,98,14,122,36.8,A,0,1,4294967296", &sample));
+    CHECK(!frame("1,72,98,14,122,36.8,A,0,1,0", &sample));
+    feed("1,72,98,14,122,36.8,A,0,2,1", 0);
+    feed("1,150,84,14,122,36.8,A,0,2,1", 4500); /* duplicate must not refresh */
+    feed("1,72,98,14,122,36.8,A,0", 4600);     /* downgrade must not refresh */
+    vg_engine_step(&g_eng, &g_beds, 5001, &g_pic, NULL, 0);
+    CHECK(!g_pic.bed[0].news2.valid && g_pic.bed[0].stale_mask == 127);
+    CHECK(g_pic.duplicate_frames == 1 && g_pic.old_frames == 1);
+    feed("1,72,98,14,122,36.8,A,0,2,5", 5100);
+    feed("1,150,84,14,122,36.8,A,0,2,4", 5200);
+    vg_engine_step(&g_eng, &g_beds, 5200, &g_pic, NULL, 0);
+    CHECK(g_pic.skipped_sequences == 3 && g_pic.old_frames == 2);
+    CHECK(g_pic.bed[0].news2.valid && g_pic.bed[0].v[VG_HR] == 72);
+    feed("1,72,,14,122,36.8,A,0,3,1", 5300);
+    feed("1,72,98,14,122,36.8,A,0,2,6", 5400);
+    vg_engine_step(&g_eng, &g_beds, 5400, &g_pic, NULL, 0);
+    CHECK(g_pic.source_restarts == 1 && g_pic.old_frames == 3);
+    CHECK(g_pic.bed[0].stale_mask == (1u << VG_SPO2) && !g_pic.bed[0].news2.valid);
+    feed("1,72,98,14,122,36.8,A,0,3,2", 5500);
+    vg_engine_step(&g_eng, &g_beds, 5500, &g_pic, NULL, 0);
+    CHECK(g_pic.bed[0].news2.valid && g_pic.bed[0].stale_mask == 0);
+}
+
 static void test_event_ring(void)
 {
     vg_events_t r;
@@ -637,6 +669,7 @@ int main(void)
     RUN(test_news2_raises_alarm_even_when_each_value_is_inside_limits);
     RUN(test_audio_pause_never_hides_the_alarm);
     RUN(test_config);
+    RUN(test_ordered_sources);
     RUN(test_event_ring);
     RUN(test_renderers_and_json);
     printf("%d checks, %d failures\n", g_checks, g_failures);

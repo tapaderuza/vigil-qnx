@@ -56,7 +56,8 @@ int vg_alarm_cfg_apply(vg_alarm_cfg_t *c, const char *line, char *err, size_t er
 {
     char key[32];
     double v;
-    if (sscanf(line, " %31s %lf", key, &v) != 2) {
+    char extra;
+    if (sscanf(line, " %31s %lf %c", key, &v, &extra) != 2) {
         snprintf(err, errlen, "expected '<key> <number>'");
         return -1;
     }
@@ -83,6 +84,10 @@ int vg_alarm_cfg_apply(vg_alarm_cfg_t *c, const char *line, char *err, size_t er
         }
     }
     if (!done) {
+        if (v < 0.001 || v > UINT32_MAX / 1000.0) {
+            snprintf(err, errlen, "%s duration must fit in 1..UINT32_MAX milliseconds", key);
+            return -1;
+        }
         if (strcmp(key, "onset_s") == 0) n.onset_ms = (uint64_t)(v * 1000.0);
         else if (strcmp(key, "clear_s") == 0) n.clear_ms = (uint64_t)(v * 1000.0);
         else if (strcmp(key, "sensor_s") == 0) n.sensor_ms = (uint64_t)(v * 1000.0);
@@ -126,6 +131,26 @@ void vg_beds_apply(vg_beds_t *b, const vg_sample_t *s, uint64_t now_ms)
         return;
     }
     vg_bed_t *bd = &b->bed[s->bed - 1];
+    if (s->epoch < bd->epoch || (s->epoch != 0 && s->epoch == bd->epoch && s->sequence < bd->sequence)) {
+        b->old_frames++;
+        return;
+    }
+    if (s->epoch != 0 && s->epoch == bd->epoch) {
+        if (s->sequence == bd->sequence) {
+            b->duplicate_frames++;
+            return;
+        }
+        b->skipped_sequences += s->sequence - bd->sequence - 1u;
+    } else if (s->epoch > bd->epoch && bd->seen) {
+        if (bd->epoch != 0) b->source_restarts++;
+        for (int p = 0; p < VG_PARAM_COUNT; p++) {
+            if (bd->known[p]) bd->awaiting |= (uint8_t)(1u << p);
+        }
+        if (bd->acvpu != 0) bd->awaiting |= (uint8_t)(1u << VG_OBS_ACVPU);
+        if (bd->o2 >= 0) bd->awaiting |= (uint8_t)(1u << VG_OBS_O2);
+    }
+    bd->epoch = s->epoch;
+    bd->sequence = s->sequence;
     bd->seen = 1;
     bd->t_frame_ms = now_ms;
     bd->frames++;
@@ -134,16 +159,19 @@ void vg_beds_apply(vg_beds_t *b, const vg_sample_t *s, uint64_t now_ms)
             bd->v[p] = s->v[p];
             bd->known[p] = 1;
             bd->t_v[p] = now_ms;
+            bd->awaiting &= (uint8_t)~(1u << p);
         }
     }
     /* Each observation has its own clock: one that keeps arriving must never vouch for the other. */
     if (s->acvpu != 0) {
         bd->acvpu = s->acvpu;
         bd->t_acvpu_ms = now_ms;
+        bd->awaiting &= (uint8_t)~(1u << VG_OBS_ACVPU);
     }
     if (s->o2 >= 0) {
         bd->o2 = s->o2;
         bd->t_o2_ms = now_ms;
+        bd->awaiting &= (uint8_t)~(1u << VG_OBS_O2);
     }
 }
 
@@ -224,6 +252,10 @@ uint32_t vg_engine_step(vg_engine_t *e, const vg_beds_t *beds, uint64_t now_ms, 
 
     pic->seq = ++e->seq;
     pic->t_ms = now_ms;
+    pic->duplicate_frames = beds->duplicate_frames;
+    pic->old_frames = beds->old_frames;
+    pic->skipped_sequences = beds->skipped_sequences;
+    pic->source_restarts = beds->source_restarts;
     memset(pic->bed, 0, sizeof(pic->bed));
     pic->n_high = pic->n_medium = pic->n_low = 0;
     pic->highest = VG_LVL_NONE;
@@ -235,6 +267,13 @@ uint32_t vg_engine_step(vg_engine_t *e, const vg_beds_t *beds, uint64_t now_ms, 
         vg_bed_view_t *v = &pic->bed[i];
         if (!bd->seen) {
             continue;
+        }
+        if (e->epoch[i] != bd->epoch) {
+            for (int source = 0; source < VG_SRC_COUNT; source++) {
+                vg_level_t active = e->st[i][source].level;
+                e->st[i][source] = (vg_src_state_t){ .level = active, .cand = active };
+            }
+            e->epoch[i] = bd->epoch;
         }
         v->seen = 1;
         uint64_t age = now_ms >= bd->t_frame_ms ? now_ms - bd->t_frame_ms : 0;
@@ -249,7 +288,7 @@ uint32_t vg_engine_step(vg_engine_t *e, const vg_beds_t *beds, uint64_t now_ms, 
         for (int p = 0; p < VG_PARAM_COUNT; p++) {
             v->v[p] = bd->v[p];
             uint64_t pa = now_ms >= bd->t_v[p] ? now_ms - bd->t_v[p] : 0;
-            v->valid[p] = v->online && bd->known[p] && pa <= c->sensor_ms;
+            v->valid[p] = v->online && bd->known[p] && pa <= c->sensor_ms && !(bd->awaiting & (1u << p));
             if (v->online && bd->known[p] && !v->valid[p]) {
                 v->stale_mask |= (uint8_t)(1u << p);
             }
@@ -264,8 +303,8 @@ uint32_t vg_engine_step(vg_engine_t *e, const vg_beds_t *beds, uint64_t now_ms, 
          */
         uint64_t aa = now_ms >= bd->t_acvpu_ms ? now_ms - bd->t_acvpu_ms : 0;
         uint64_t oa = now_ms >= bd->t_o2_ms ? now_ms - bd->t_o2_ms : 0;
-        v->acvpu_valid = v->online && bd->acvpu != 0 && aa <= c->sensor_ms;
-        v->o2_valid = v->online && bd->o2 >= 0 && oa <= c->sensor_ms;
+        v->acvpu_valid = v->online && bd->acvpu != 0 && aa <= c->sensor_ms && !(bd->awaiting & (1u << VG_OBS_ACVPU));
+        v->o2_valid = v->online && bd->o2 >= 0 && oa <= c->sensor_ms && !(bd->awaiting & (1u << VG_OBS_O2));
         if (v->online && bd->acvpu != 0 && !v->acvpu_valid) v->stale_mask |= (uint8_t)(1u << VG_OBS_ACVPU);
         if (v->online && bd->o2 >= 0 && !v->o2_valid) v->stale_mask |= (uint8_t)(1u << VG_OBS_O2);
 
@@ -342,7 +381,7 @@ void vg_events_push(vg_events_t *r, uint64_t t_ms, const vg_transition_t *tr, ui
         e->cond_ms = tr[i].since_ms;
         if (tr[i].bed >= 1 && tr[i].bed <= VG_MAX_BEDS) {
             const vg_bed_view_t *v = &pic->bed[tr[i].bed - 1];
-            if (tr[i].src < VG_PARAM_COUNT) {
+            if (tr[i].src < VG_PARAM_COUNT && v->valid[tr[i].src]) {
                 e->value = (float)v->v[tr[i].src];
                 e->value_ok = 1;
             } else if (tr[i].src == VG_SRC_NEWS2 && v->news2.valid) {
@@ -481,6 +520,9 @@ size_t vg_render_stats(const vg_picture_t *p, char *buf, size_t len)
               p->period_us, p->last_cycle_us, p->max_cycle_us, p->last_latency_us, p->max_latency_us,
               (unsigned long long)p->samples, (unsigned long long)p->bad_frames, online, p->subscribers,
               p->audio_paused, (unsigned long long)p->ridden_out);
+    sb_printf(&sb, "duplicate_frames %llu\nold_frames %llu\nskipped_sequences %llu\nsource_restarts %llu\n",
+              (unsigned long long)p->duplicate_frames, (unsigned long long)p->old_frames,
+              (unsigned long long)p->skipped_sequences, (unsigned long long)p->source_restarts);
     return sb.pos;
 }
 
@@ -531,10 +573,13 @@ size_t vg_render_json(const vg_picture_t *p, const vg_alarm_cfg_t *c, char *buf,
               c->clear_ms / 1000.0, c->sensor_ms / 1000.0, c->offline_ms / 1000.0);
     sb_printf(&sb, "\"health\":{\"cycles\":%llu,\"overruns\":%llu,\"period_us\":%u,\"last_cycle_us\":%u,"
                    "\"max_cycle_us\":%u,\"last_latency_us\":%u,\"max_latency_us\":%u,\"samples\":%llu,"
-                   "\"bad_frames\":%llu,\"subscribers\":%u},\"beds\":[",
+                   "\"bad_frames\":%llu,\"subscribers\":%u,",
               (unsigned long long)p->cycles, (unsigned long long)p->overruns, p->period_us, p->last_cycle_us,
               p->max_cycle_us, p->last_latency_us, p->max_latency_us, (unsigned long long)p->samples,
               (unsigned long long)p->bad_frames, p->subscribers);
+    sb_printf(&sb, "\"duplicate_frames\":%llu,\"old_frames\":%llu,\"skipped_sequences\":%llu,\"source_restarts\":%llu},\"beds\":[",
+              (unsigned long long)p->duplicate_frames, (unsigned long long)p->old_frames,
+              (unsigned long long)p->skipped_sequences, (unsigned long long)p->source_restarts);
     int first = 1;
     for (int i = 0; i < VG_MAX_BEDS; i++) {
         const vg_bed_view_t *v = &p->bed[i];

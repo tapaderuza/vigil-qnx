@@ -69,10 +69,15 @@ typedef struct {
     int8_t   o2;
     uint64_t t_acvpu_ms;         /* when consciousness was last delivered; its own clock */
     uint64_t t_o2_ms;            /* when the oxygen flag was last delivered; its own clock */
+    uint32_t epoch, sequence;
+    uint8_t awaiting; /* known observations still awaiting a value in this epoch */
     uint32_t frames;
 } vg_bed_t;
 
-typedef struct { vg_bed_t bed[VG_MAX_BEDS]; } vg_beds_t;
+typedef struct {
+    vg_bed_t bed[VG_MAX_BEDS];
+    uint64_t duplicate_frames, old_frames, skipped_sequences, source_restarts;
+} vg_beds_t;
 
 void vg_beds_init(vg_beds_t *b);
 void vg_beds_apply(vg_beds_t *b, const vg_sample_t *s, uint64_t now_ms);
@@ -84,6 +89,7 @@ typedef struct { vg_level_t level, cand; uint64_t cand_since, ok_since; uint8_t 
 typedef struct {
     vg_alarm_cfg_t cfg;
     vg_src_state_t st[VG_MAX_BEDS][VG_SRC_COUNT];
+    uint32_t       epoch[VG_MAX_BEDS];
     uint64_t       seq;
     uint64_t       pause_until_ms;
     /*
@@ -123,6 +129,7 @@ typedef struct {
     uint32_t      pause_remaining_s;
     /* Health counters, filled by the daemon. */
     uint64_t cycles, overruns, samples, bad_frames;
+    uint64_t duplicate_frames, old_frames, skipped_sequences, source_restarts;
     uint32_t period_us, last_cycle_us, max_cycle_us, last_latency_us, max_latency_us, subscribers;
 } vg_picture_t;
 

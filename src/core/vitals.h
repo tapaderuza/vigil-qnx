@@ -34,6 +34,7 @@ typedef enum {
 } vg_param_t;
 
 typedef struct {
+    uint32_t epoch, sequence; /* optional suffix, zero for legacy VIT frames */
     uint8_t bed;
     uint8_t has[VG_PARAM_COUNT];
     double  v[VG_PARAM_COUNT];
