@@ -70,7 +70,7 @@ static uint64_t now_ns(void)
 static void measure_lines(const vg_events_reply_t *rep, uint64_t t_pulse, uint64_t t_event)
 {
     if (rep->lost > 0) {
-        printf("L\t%u\n", rep->lost);
+        printf("L\t%llu\n", (unsigned long long)rep->lost);
     }
     for (uint32_t i = 0; i < rep->n; i++) {
         const vg_event_t *e = &rep->ev[i];
@@ -88,18 +88,23 @@ static void measure_lines(const vg_events_reply_t *rep, uint64_t t_pulse, uint64
 }
 
 /* Fetch and print everything after *since. Returns the number of events printed. t_pulse is 0 for the first drain. */
-static unsigned drain(int srv, uint64_t *since, uint64_t t_pulse)
+static int drain(int srv, uint64_t *since, uint64_t t_pulse)
 {
     static vg_events_reply_t rep;
-    unsigned printed = 0;
+    int printed = 0;
     for (;;) {
         vg_msg_get_events_t m;
         memset(&m, 0, sizeof(m));
         m.h.type = VG_MSG_GET_EVENTS;
         m.since_seq = *since;
+        memset(&rep, 0, sizeof(rep));
         if (MsgSend(srv, &m, sizeof(m), &rep, sizeof(rep)) == -1) {
             perror("vigil-watch: MsgSend");
-            return printed;
+            return -1;
+        }
+        if (rep.n > VG_EVENTS_MAX || rep.next_seq < *since) {
+            fputs("vigil-watch: inconsistent event reply\n", stderr);
+            return -1;
         }
         const uint64_t t_event = now_ns();
         if (g_measure) {
@@ -113,11 +118,11 @@ static unsigned drain(int srv, uint64_t *since, uint64_t t_pulse)
             continue;
         }
         if (rep.lost > 0) {
-            printf("(missed %u events)\n", rep.lost);
+            printf("(missed %llu events; history overwritten)\n", (unsigned long long)rep.lost);
         }
         for (uint32_t i = 0; i < rep.n; i++) {
             const vg_event_t *e = &rep.ev[i];
-            printf("%s%-7s%s bed %u  %-7s %s -> %s", colour((vg_level_t)e->to),
+            printf("#%llu %s%-7s%s bed %u  %-7s %s -> %s", (unsigned long long)e->seq, colour((vg_level_t)e->to),
                    e->to == VG_LVL_NONE ? "CLEARED" : vg_level_name((vg_level_t)e->to), reset(), e->bed,
                    vg_src_name(e->src), vg_level_name((vg_level_t)e->from), vg_level_name((vg_level_t)e->to));
             if (e->value_ok) {
@@ -137,15 +142,26 @@ static unsigned drain(int srv, uint64_t *since, uint64_t t_pulse)
 int main(int argc, char **argv)
 {
     unsigned max_events = 0, timeout_s = 0, shown = 0;
-    int show_history = 0, opt;
-    while ((opt = getopt(argc, argv, "n:t:amh")) != -1) {
+    uint64_t since = VG_EVENTS_FROM_NOW;
+    int opt;
+    while ((opt = getopt(argc, argv, "n:t:s:amh")) != -1) {
         switch (opt) {
         case 'n': max_events = (unsigned)atoi(optarg); break;
         case 't': timeout_s = (unsigned)atoi(optarg); break;
-        case 'a': show_history = 1; break;
+        case 'a': since = 0; break;
+        case 's': {
+            char *end;
+            errno = 0;
+            since = strtoull(optarg, &end, 10);
+            if (*optarg < '0' || *optarg > '9' || *end != '\0' || errno || since == VG_EVENTS_FROM_NOW) {
+                fputs("vigil-watch: invalid event cursor\n", stderr);
+                return 2;
+            }
+            break;
+        }
         case 'm': g_measure = 1; break;
         default:
-            fprintf(stderr, "usage: vigil-watch [-n events] [-t seconds] [-a] [-m]\n");
+            fprintf(stderr, "usage: vigil-watch [-n events] [-t seconds] [-a | -s last-seq] [-m]\n");
             return opt == 'h' ? 0 : 2;
         }
     }
@@ -163,6 +179,17 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    /* Capture the live-only baseline before subscribing. The first drain closes the gap. */
+    if (since == VG_EVENTS_FROM_NOW) {
+        vg_msg_get_events_t req = { { VG_MSG_GET_EVENTS, 0 }, VG_EVENTS_FROM_NOW };
+        vg_events_reply_t rep = {0};
+        if (MsgSend(srv, &req, sizeof(req), &rep, sizeof(rep)) == -1) {
+            perror("vigil-watch: read initial cursor");
+            return 1;
+        }
+        since = rep.next_seq;
+    }
+
     /* The secure event: a pulse on *our* channel that only the daemon may send. */
     vg_msg_subscribe_t sub;
     memset(&sub, 0, sizeof(sub));
@@ -177,28 +204,15 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    uint64_t since = show_history ? 0 : VG_EVENTS_FROM_NOW;
     if (g_measure) {
         struct timespec res;
         clock_getres(CLOCK_MONOTONIC, &res);
-        printf("# vigil-watch measurement, CLOCK_MONOTONIC resolution %ld ns, started at %llu ns\n", res.tv_nsec,
-               (unsigned long long)now_ns());
+        printf("# vigil-watch measurement, CLOCK_MONOTONIC resolution %ld ns, started at %llu ns\n",
+               res.tv_nsec, (unsigned long long)now_ns());
     }
-    if (show_history) {
-        shown += drain(srv, &since, 0);
-    } else {
-        /* Learn the newest sequence number without printing the history. */
-        vg_events_reply_t rep;
-        vg_msg_get_events_t m;
-        memset(&m, 0, sizeof(m));
-        m.h.type = VG_MSG_GET_EVENTS;
-        m.since_seq = VG_EVENTS_FROM_NOW;
-        if (MsgSend(srv, &m, sizeof(m), &rep, sizeof(rep)) == -1) {
-            perror("vigil-watch: MsgSend");
-            return 1;
-        }
-        since = rep.next_seq;
-    }
+    int first = drain(srv, &since, 0);
+    if (first < 0) return 1;
+    shown += (unsigned)first;
     fprintf(stderr, "vigil-watch: subscribed, waiting for alarm changes...\n");
 
     while (max_events == 0 || shown < max_events) {
@@ -217,11 +231,14 @@ int main(int argc, char **argv)
                 break;
             }
             perror("vigil-watch: MsgReceive");
-            break;
+            return 1;
         }
+        if (rcvid > 0) MsgError(rcvid, ENOSYS);
         if (rcvid == 0 && pulse.code == VG_WATCH_PULSE_CODE) {
             const uint64_t t_pulse = now_ns(); /* point R1: the first thing done after MsgReceive() returned the pulse */
-            shown += drain(srv, &since, t_pulse);
+            int received = drain(srv, &since, t_pulse);
+            if (received < 0) return 1;
+            shown += (unsigned)received;
         }
     }
 

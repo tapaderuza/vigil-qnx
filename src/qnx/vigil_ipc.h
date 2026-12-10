@@ -92,7 +92,8 @@ typedef union {
 /* Reply to VG_MSG_GET_EVENTS. MsgReply() sends only the used part of ev[]. */
 typedef struct {
     uint32_t   n;
-    uint32_t   lost;     /* events the reader missed because the ring overwrote them */
+    uint32_t   reserved;
+    uint64_t   lost;     /* events the reader missed because the ring overwrote them */
     uint64_t   next_seq; /* pass this as since_seq next time */
     vg_event_t ev[VG_EVENTS_MAX];
 } vg_events_reply_t;

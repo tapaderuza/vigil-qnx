@@ -40,6 +40,7 @@ static int send_all(int fd, const char *p, size_t n)
 {
     while (n > 0) {
         ssize_t w = send(fd, p, n, 0);
+        if (w == 0) return -1;
         if (w < 0) {
             if (errno == EINTR) {
                 continue;
@@ -70,6 +71,7 @@ static void serve(int fd)
 {
     char req[HTTP_REQ_MAX];
     size_t have = 0;
+    int complete = 0;
     while (have < sizeof(req) - 1) {
         ssize_t n = recv(fd, req + have, sizeof(req) - 1 - have, 0);
         if (n <= 0) {
@@ -78,8 +80,13 @@ static void serve(int fd)
         have += (size_t)n;
         req[have] = '\0';
         if (strstr(req, "\r\n\r\n") != NULL || strstr(req, "\n\n") != NULL) {
+            complete = 1;
             break;
         }
+    }
+    if (!complete) {
+        respond(fd, 431, "Request Header Fields Too Large", "text/plain", "header too large\n", 17);
+        return;
     }
     char method[8], path[256];
     if (sscanf(req, "%7s %255s", method, path) != 2) {

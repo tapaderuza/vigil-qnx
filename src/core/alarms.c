@@ -405,18 +405,18 @@ void vg_events_stamp(vg_events_t *r, uint64_t first_seq, uint32_t n, uint64_t t_
 }
 
 uint32_t vg_events_since(const vg_events_t *r, uint64_t since_seq, vg_event_t *out, uint32_t max,
-                         uint32_t *lost)
+                         uint64_t *lost)
 {
     uint64_t newest = r->next_seq - 1;
     uint64_t oldest = newest >= VG_EVENT_RING ? newest - VG_EVENT_RING + 1 : 1;
-    uint32_t missed = 0;
+    uint64_t missed = 0;
     if (since_seq == VG_EVENTS_FROM_NOW) {
         if (lost != NULL) *lost = 0;
         return 0;
     }
     uint64_t first = since_seq + 1;
     if (first < oldest) {
-        missed = (uint32_t)(oldest - first);
+        missed = oldest - first;
         first = oldest;
     }
     uint32_t n = 0;
@@ -520,7 +520,8 @@ size_t vg_render_stats(const vg_picture_t *p, char *buf, size_t len)
               p->period_us, p->last_cycle_us, p->max_cycle_us, p->last_latency_us, p->max_latency_us,
               (unsigned long long)p->samples, (unsigned long long)p->bad_frames, online, p->subscribers,
               p->audio_paused, (unsigned long long)p->ridden_out);
-    sb_printf(&sb, "duplicate_frames %llu\nold_frames %llu\nskipped_sequences %llu\nsource_restarts %llu\n",
+    sb_printf(&sb, "notification_failures %llu\nduplicate_frames %llu\nold_frames %llu\nskipped_sequences %llu\nsource_restarts %llu\n",
+              (unsigned long long)p->notification_failures,
               (unsigned long long)p->duplicate_frames, (unsigned long long)p->old_frames,
               (unsigned long long)p->skipped_sequences, (unsigned long long)p->source_restarts);
     return sb.pos;
@@ -577,7 +578,8 @@ size_t vg_render_json(const vg_picture_t *p, const vg_alarm_cfg_t *c, char *buf,
               (unsigned long long)p->cycles, (unsigned long long)p->overruns, p->period_us, p->last_cycle_us,
               p->max_cycle_us, p->last_latency_us, p->max_latency_us, (unsigned long long)p->samples,
               (unsigned long long)p->bad_frames, p->subscribers);
-    sb_printf(&sb, "\"duplicate_frames\":%llu,\"old_frames\":%llu,\"skipped_sequences\":%llu,\"source_restarts\":%llu},\"beds\":[",
+    sb_printf(&sb, "\"notification_failures\":%llu,\"duplicate_frames\":%llu,\"old_frames\":%llu,\"skipped_sequences\":%llu,\"source_restarts\":%llu},\"beds\":[",
+              (unsigned long long)p->notification_failures,
               (unsigned long long)p->duplicate_frames, (unsigned long long)p->old_frames,
               (unsigned long long)p->skipped_sequences, (unsigned long long)p->source_restarts);
     int first = 1;

@@ -27,6 +27,7 @@
 #include <sys/mman.h>
 #include <sys/neutrino.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "vigild.h"
 
@@ -108,13 +109,13 @@ static vg_picture_t g_pic;
 static vg_events_t  g_events;
 
 static struct {
-    int             active;
+    int             active, pending;
     rcvid_t         rcvid;
     int             scoid;
     struct sigevent ev;
 } g_subs[VG_MAX_SUBSCRIBERS];
 
-static uint64_t g_cycles, g_overruns;
+static uint64_t g_cycles, g_overruns, g_notification_failures;
 static uint32_t g_last_cycle_us, g_max_cycle_us, g_last_latency_us, g_max_latency_us;
 static char     g_text[VG_TEXT_MAX];
 
@@ -136,13 +137,23 @@ static uint32_t count_subs(void)
     return n;
 }
 
-static void notify_subscribers(void)
+static void notify_subscribers(int changed)
 {
     for (int i = 0; i < VG_MAX_SUBSCRIBERS; i++) {
-        if (g_subs[i].active && MsgDeliverEvent(g_subs[i].rcvid, &g_subs[i].ev) == -1) {
-            vgd_log(SLOG2_INFO, "dropping subscriber (scoid %d): %s", g_subs[i].scoid, strerror(errno));
-            g_subs[i].active = 0;
+        if (!g_subs[i].active || (!changed && !g_subs[i].pending)) continue;
+        if (MsgDeliverEvent(g_subs[i].rcvid, &g_subs[i].ev) == 0) {
+            g_subs[i].pending = 0;
+            continue;
         }
+        int error = errno;
+        g_notification_failures++;
+        /* A full kernel queue is transient. Retry once per cycle even when no new alarm arrives. */
+        if (error == EAGAIN) {
+            g_subs[i].pending = 1;
+            continue;
+        }
+        vgd_log(SLOG2_INFO, "dropping subscriber (scoid %d): %s", g_subs[i].scoid, strerror(error));
+        g_subs[i].active = 0;
     }
 }
 
@@ -158,6 +169,7 @@ static void fill_health(uint32_t period_us)
     g_pic.samples = atomic_load(&g_cnt.samples);
     g_pic.bad_frames = atomic_load(&g_cnt.bad_frames);
     g_pic.subscribers = count_subs();
+    g_pic.notification_failures = g_notification_failures;
 }
 
 /* One evaluation cycle, driven by the timer pulse. */
@@ -208,9 +220,10 @@ static void on_tick(uint64_t tick_no, uint64_t period_ns, uint64_t t_start_ns)
         }
     }
     publish();
-    if (ntr > 0) {
-        notify_subscribers();
-        /* Point N: every subscriber's pulse has been delivered. Safe to stamp now: only this thread reads g_events. */
+    uint64_t failures_before_notify = g_notification_failures;
+    notify_subscribers(ntr > 0);
+    if (ntr > 0 && failures_before_notify == g_notification_failures) {
+        /* Point N is batch attempt completion, not a per-subscriber enqueue timestamp. */
         vg_events_stamp(&g_events, first_seq, ntr, 0, vgd_now_ns());
     }
 }
@@ -219,7 +232,7 @@ static void on_tick(uint64_t tick_no, uint64_t period_ns, uint64_t t_start_ns)
 
 static int require(rcvid_t rcvid, const struct _msg_info *info, size_t want)
 {
-    if ((size_t)info->msglen < want) {
+    if ((size_t)info->msglen != want || (size_t)info->srcmsglen != want) {
         MsgError(rcvid, EBADMSG);
         return 0;
     }
@@ -234,7 +247,10 @@ static void reply_text(rcvid_t rcvid, long status, const char *fmt, ...)
     va_start(ap, fmt);
     int n = vsnprintf(out, sizeof(out), fmt, ap);
     va_end(ap);
-    MsgReply(rcvid, status, out, (size_t)(n > 0 ? n : 0) + 1);
+    size_t len = n > 0 ? (size_t)n : 0;
+    if (len >= sizeof(out)) len = sizeof(out) - 1;
+    if (n < 0) out[0] = '\0';
+    MsgReply(rcvid, status, out, len + 1);
 }
 
 static void handle_config(rcvid_t rcvid, const vg_msg_config_t *m)
@@ -292,6 +308,10 @@ static void handle_get_text(rcvid_t rcvid, uint32_t kind)
 static void handle_get_events(rcvid_t rcvid, uint64_t since)
 {
     static vg_events_reply_t rep;
+    if (since != VG_EVENTS_FROM_NOW && since >= g_events.next_seq) {
+        MsgError(rcvid, ERANGE); /* the cursor belongs to a different history or is invalid */
+        return;
+    }
     rep.n = vg_events_since(&g_events, since, rep.ev, VG_EVENTS_MAX, &rep.lost);
     rep.next_seq = rep.n > 0 ? rep.ev[rep.n - 1].seq : g_events.next_seq - 1;
     MsgReply(rcvid, EOK, &rep, offsetof(vg_events_reply_t, ev) + rep.n * sizeof(vg_event_t));
@@ -313,22 +333,31 @@ static void handle_subscribe(rcvid_t rcvid, const struct _msg_info *info, const 
         MsgError(rcvid, EAGAIN);
         return;
     }
+    if (MsgReply(rcvid, EOK, NULL, 0) == -1) return;
     g_subs[slot].active = 1;
+    g_subs[slot].pending = 0;
     g_subs[slot].rcvid = rcvid; /* stays valid for MsgDeliverEvent() after we reply */
     g_subs[slot].scoid = info->scoid;
     g_subs[slot].ev = m->ev;
-    MsgReply(rcvid, EOK, NULL, 0);
     vgd_log(SLOG2_INFO, "subscriber added (scoid %d)", info->scoid);
 }
 
 static void handle_message(rcvid_t rcvid, const vg_msg_any_t *m, const struct _msg_info *info)
 {
+    if (info->msglen < (int)sizeof(m->type)) {
+        MsgError(rcvid, EBADMSG);
+        return;
+    }
     switch (m->type) {
     case _IO_CONNECT:
         MsgReply(rcvid, EOK, NULL, 0); /* name_open() may probe with a connect message */
         return;
 
     case VG_MSG_SAMPLE:
+        if (info->pid != getpid()) {
+            MsgError(rcvid, EPERM);
+            return;
+        }
         if (require(rcvid, info, sizeof(vg_msg_sample_t))) {
             vg_beds_apply(&g_beds, &m->sample.sample, vgd_now_ns() / 1000000u);
             MsgReply(rcvid, EOK, NULL, 0);
@@ -342,6 +371,7 @@ static void handle_message(rcvid_t rcvid, const vg_msg_any_t *m, const struct _m
         return;
 
     case VG_MSG_UNSUBSCRIBE:
+        if (!require(rcvid, info, sizeof(vg_msg_hdr_t))) return;
         for (int i = 0; i < VG_MAX_SUBSCRIBERS; i++) {
             if (g_subs[i].active && g_subs[i].scoid == info->scoid) {
                 g_subs[i].active = 0;
@@ -562,7 +592,11 @@ int main(int argc, char **argv)
             g_opt.http_port, g_opt.period_ms, g_opt.prio_engine, g_opt.dev_prefix);
     /* Everything the engine needs is held now: give up every other ability for good (-L keeps them, for debugging). */
     if (!g_opt.no_lockdown) {
-        vgd_lockdown(2 + (g_opt.http_port > 0 ? 1 : 0));
+        if (vgd_lockdown(2 + (g_opt.http_port > 0 ? 1 : 0)) != 0) {
+            timer_delete(tid);
+            name_detach(attach, 0);
+            return 1;
+        }
     }
     engine_loop(attach, period_ns, t_start_ns);
 

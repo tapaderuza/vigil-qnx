@@ -34,7 +34,7 @@ static int get_text(int coid, uint32_t kind)
     m.h.type = VG_MSG_GET_TEXT;
     m.kind = kind;
     long n = MsgSend(coid, &m, sizeof(m), g_reply, sizeof(g_reply) - 1);
-    if (n == -1) {
+    if (n < 0 || (size_t)n >= sizeof(g_reply)) {
         perror("vigil-ctl: MsgSend");
         return 1;
     }
@@ -54,8 +54,12 @@ static int get_events(int coid, uint64_t since)
         perror("vigil-ctl: MsgSend");
         return 1;
     }
+    if (rep.n > VG_EVENTS_MAX) {
+        fputs("vigil-ctl: invalid event reply\n", stderr);
+        return 1;
+    }
     if (rep.lost > 0) {
-        printf("(missed %u older events)\n", rep.lost);
+        printf("(missed %llu older events)\n", (unsigned long long)rep.lost);
     }
     vg_render_events(rep.ev, rep.n, g_reply, sizeof(g_reply));
     fputs(g_reply, stdout);

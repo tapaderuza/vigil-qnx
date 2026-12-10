@@ -377,7 +377,8 @@ static void test_transition_records_the_start_of_its_confirmation_delay(void)
     vg_events_stamp(&ev, first, n, 111, 0);                  /* decided ... */
     vg_events_stamp(&ev, first, n, 0, 222);                  /* ... and notified, stamped in a second pass */
     vg_event_t out[8];
-    uint32_t lost = 0, m = vg_events_since(&ev, 0, out, 8, &lost);
+    uint64_t lost = 0;
+    uint32_t m = vg_events_since(&ev, 0, out, 8, &lost);
     CHECK(m == n && out[0].cond_ms == 5000 && out[0].t_ms - out[0].cond_ms == 3000);
     CHECK(out[0].t_decided_ns == 111 && out[0].t_notified_ns == 222);
 
@@ -480,7 +481,8 @@ static void test_stamping_never_touches_an_overwritten_event(void)
     for (int i = 0; i < VG_EVENT_RING + 5; i++) vg_events_push(&ev, (uint64_t)i, &t, 1, &pic);
     vg_events_stamp(&ev, first, 3, 999, 999);                /* these three are long gone from the ring */
     vg_event_t out[VG_EVENT_RING];
-    uint32_t lost = 0, m = vg_events_since(&ev, 0, out, VG_EVENT_RING, &lost);
+    uint64_t lost = 0;
+    uint32_t m = vg_events_since(&ev, 0, out, VG_EVENT_RING, &lost);
     int stamped = 0;
     for (uint32_t i = 0; i < m; i++) stamped += out[i].t_decided_ns == 999;
     CHECK(stamped == 0 && lost > 0);
@@ -593,7 +595,7 @@ static void test_event_ring(void)
     vg_events_t r;
     vg_events_init(&r);
     vg_event_t out[VG_EVENT_RING];
-    uint32_t lost = 9;
+    uint64_t lost = 9;
     CHECK(vg_events_since(&r, 0, out, VG_EVENT_RING, &lost) == 0 && lost == 0);
 
     setup();

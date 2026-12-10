@@ -84,9 +84,9 @@ int vgd_lockdown(int expected_ready)
     char *const argv[] = {"true", NULL};
     char *const envp[] = {NULL};
     int sp = posix_spawn(&pid, "/proc/boot/true", NULL, NULL, argv, envp);
-    if (sp == 0) {
-        waitpid(pid, NULL, 0);
-        vgd_log(SLOG2_ERROR, "lockdown: spawn still allowed; check the abilities");
+    if (sp == 0) waitpid(pid, NULL, 0);
+    if (sp != EPERM) {
+        vgd_log(SLOG2_ERROR, "lockdown: spawn self-test expected EPERM, got %s", strerror(sp));
         return -1;
     }
     vgd_log(SLOG2_NOTICE,

@@ -1,0 +1,30 @@
+/* Syntax-only placeholders. Values are intentionally unrelated to the QNX ABI. */
+#ifndef VG_PROCMGR_STUB_H
+#define VG_PROCMGR_STUB_H
+#define PROCMGR_AID_EOL 0
+#define PROCMGR_AID_SPAWN 1
+#define PROCMGR_AID_FORK 2
+#define PROCMGR_AID_SPAWN_SETUID 3
+#define PROCMGR_AID_SPAWN_SETGID 4
+#define PROCMGR_AID_SETUID 5
+#define PROCMGR_AID_SETGID 6
+#define PROCMGR_AID_PATHSPACE 7
+#define PROCMGR_AID_REBOOT 8
+#define PROCMGR_AID_MEM_PHYS 9
+#define PROCMGR_AID_MEM_ADD 10
+#define PROCMGR_AID_MEM_PEER 11
+#define PROCMGR_AID_IO 12
+#define PROCMGR_AID_INTERRUPT 13
+#define PROCMGR_AID_CLOCKSET 14
+#define PROCMGR_AID_RSRCDBMGR 15
+#define PROCMGR_AID_TRACE 16
+#define PROCMGR_AID_CHROOT 17
+#define PROCMGR_AID_XPROCESS_DEBUG 18
+#define PROCMGR_AID_XPROCESS_MEM_READ 19
+#define PROCMGR_AID_ABLE_CREATE 20
+#define PROCMGR_ADN_ROOT (1u << 16)
+#define PROCMGR_ADN_NONROOT (1u << 17)
+#define PROCMGR_AOP_DENY (1u << 18)
+#define PROCMGR_AOP_LOCK (1u << 19)
+int procmgr_ability(int pid, unsigned ability, ...);
+#endif

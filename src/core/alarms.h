@@ -128,7 +128,7 @@ typedef struct {
     uint8_t       audio_paused;
     uint32_t      pause_remaining_s;
     /* Health counters, filled by the daemon. */
-    uint64_t cycles, overruns, samples, bad_frames;
+    uint64_t cycles, overruns, samples, bad_frames, notification_failures;
     uint64_t duplicate_frames, old_frames, skipped_sequences, source_restarts;
     uint32_t period_us, last_cycle_us, max_cycle_us, last_latency_us, max_latency_us, subscribers;
 } vg_picture_t;
@@ -177,7 +177,7 @@ void     vg_events_push(vg_events_t *r, uint64_t t_ms, const vg_transition_t *tr
 /* Stamp the n events starting at first_seq (as returned by r->next_seq before the push). A zero stamp leaves that field alone. */
 void     vg_events_stamp(vg_events_t *r, uint64_t first_seq, uint32_t n, uint64_t t_decided_ns, uint64_t t_notified_ns);
 uint32_t vg_events_since(const vg_events_t *r, uint64_t since_seq, vg_event_t *out, uint32_t max,
-                         uint32_t *lost);
+                         uint64_t *lost);
 
 /* ---------------------------------------------------------------------- renderers */
 
