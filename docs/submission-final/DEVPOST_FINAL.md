@@ -1,9 +1,9 @@
 # Vigil · A patient-monitor alarm engine for QNX 8.0
 
-**Category** Robotics & Medical  
-**Repository** https://github.com/tapaderuza/vigil-qnx  
-**Codelab** https://github.com/tapaderuza/vigil-qnx/blob/main/docs/CODELAB.md  
-**Demo video** Pending public YouTube URL after recording on the candidate guest and owner approval.
+- **Category** Robotics & Medical
+- **Repository** https://github.com/tapaderuza/vigil-qnx
+- **Codelab** https://github.com/tapaderuza/vigil-qnx/blob/main/docs/CODELAB.md
+- **Demo video** Pending public YouTube URL after recording on the candidate guest and owner approval.
 
 ## Inspiration
 
