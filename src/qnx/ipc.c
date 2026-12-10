@@ -17,20 +17,19 @@
 #include <unistd.h>
 
 #include "vigild.h"
+#include "../core/udp.h"
 
-static void handle_line(int coid, const char *line, size_t len)
+static void forward_sample(void *context, const vg_sample_t *sample)
 {
     atomic_fetch_add(&g_cnt.samples, 1);
-    vg_nmea_t s;
-    vg_msg_sample_t m;
-    memset(&m, 0, sizeof(m));
-    if (vg_nmea_parse(line, len, &s) != VG_NMEA_OK || !vg_sample_parse(&s, &m.sample)) {
+    if (!sample) {
         atomic_fetch_add(&g_cnt.bad_frames, 1);
         return;
     }
-    m.h.type = VG_MSG_SAMPLE;
+    int coid = *(const int *)context;
+    vg_msg_sample_t msg = { .h.type = VG_MSG_SAMPLE, .sample = *sample };
     static unsigned long failures;
-    if (MsgSend(coid, &m, sizeof(m), NULL, 0) == -1 && failures++ % 1000 == 0) {
+    if (MsgSend(coid, &msg, sizeof(msg), NULL, 0) == -1 && failures++ % 1000 == 0) {
         vgd_log(SLOG2_ERROR, "MsgSend to engine failed: %s (%lu so far)", strerror(errno), failures);
     }
 }
@@ -87,34 +86,10 @@ void *vgd_ingest_thread(void *arg)
     vgd_log(SLOG2_INFO, "ingest: listening on udp %d", g_opt.udp_port);
     vgd_ready();
 
-    char buf[2048];
     for (;;) {
-        /* Read one byte beyond the accepted limit; reject the whole datagram before decoding any prefix. */
-        ssize_t n = recvfrom(fd, buf, sizeof(buf), 0, NULL, NULL);
-        if (n < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
+        if (vg_udp_receive(fd, forward_sample, &coid) < 0 && errno != EINTR) {
             vgd_log(SLOG2_ERROR, "ingest: recvfrom: %s", strerror(errno));
             usleep(100000);
-            continue;
-        }
-        if (n == 0 || (size_t)n == sizeof(buf)) {
-            atomic_fetch_add(&g_cnt.samples, 1);
-            atomic_fetch_add(&g_cnt.bad_frames, 1);
-            continue;
-        }
-        /* One datagram may carry several CR/LF separated frames. */
-        char *p = buf;
-        while (p < buf + n) {
-            char *eol = p;
-            while (eol < buf + n && *eol != '\n' && *eol != '\r') {
-                eol++;
-            }
-            if (eol > p) {
-                handle_line(coid, p, (size_t)(eol - p));
-            }
-            p = eol + 1;
         }
     }
     return NULL;

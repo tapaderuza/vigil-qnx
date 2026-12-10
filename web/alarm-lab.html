@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vigil · Alarm Integrity Lab</title>
+<style>
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10191e; color: #e8f4f3; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1160px; margin: auto; padding: 2rem clamp(1rem, 4vw, 3rem); }
+header { border-bottom: 1px solid #3c6063; padding-bottom: 1rem; }
+h1 { margin: .25rem 0; font-size: clamp(2rem, 5vw, 3.5rem); letter-spacing: -.05em; }
+h2 { font-size: 1.15rem; }
+p { color: #b0c6c7; }
+a, output, .ok { color: #8eead8; }
+small { color: #aad1cd; }
+.controls, .metrics { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-block: 1rem; }
+.controls label { display: grid; gap: .3rem; }
+button, select { font: inherit; color: inherit; background: #243941; border: 1px solid #57797d; padding: .5rem; border-radius: .35rem; }
+button { min-width: 5rem; cursor: pointer; }
+input { accent-color: #8eead8; min-width: 12rem; }
+article { background: #18262d; border: 1px solid #385358; border-radius: .6rem; padding: 1rem; margin-bottom: 1rem; }
+.metrics { align-items: stretch; }
+.metrics p { min-width: 9.5rem; margin: 0; background: #233740; padding: .6rem .8rem; }
+.metrics strong { display: block; font-size: 1.25rem; }
+.warn { color: #ffce88; }
+.high { color: #ffaaa5; }
+.table-frame { overflow: auto; max-height: 23rem; }
+table { width: 100%; text-align: left; border-collapse: collapse; }
+th, td { padding: .45rem .6rem; border-bottom: 1px solid #355057; white-space: nowrap; }
+th { position: sticky; top: 0; background: #18262d; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <small>VIGIL / SYNTHETIC REPLAY</small>
+  <h1>Alarm Integrity Lab</h1>
+  <p id="provenance">Loading replay evidence…</p>
+  <a href="./results.json" download>Download the scenario evidence (JSON)</a>
+</header>
+<section class="controls" aria-label="Replay controls">
+  <label>Scenario<select id="scenario"></select></label>
+  <label>History reader<select id="reader">
+    <option value="live">Every engine cycle</option><option value="slow">Every five simulated seconds</option>
+    <option value="reconnect">Reconnect at end</option>
+  </select></label>
+  <button type="button" id="play">Play</button>
+  <label>Replay position <output id="time"></output><input id="position" type="range" min="0" value="0"></label>
+</section>
+<p id="fault" role="status"></p>
+<article>
+  <h2>Delivery by event sequence</h2>
+  <div class="metrics" id="delivery"></div>
+  <p id="reader-status"></p>
+  <div class="table-frame"><table><thead><tr><th>Seq</th><th>Simulated time</th><th>Bed</th><th>Source</th><th>Transition</th><th>Reader</th></tr></thead><tbody id="events"></tbody></table></div>
+</article>
+<article>
+  <h2>Engine and synthetic beds</h2>
+  <div class="metrics" id="health"></div>
+  <div class="table-frame"><table><thead><tr><th>Bed</th><th>Feed</th><th>Expired</th><th>NEWS2</th><th>Active alarms by priority</th></tr></thead><tbody id="beds"></tbody></table></div>
+</article>
+</main>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const scenario = byId("scenario"), reader = byId("reader"), position = byId("position"), play = byId("play");
+let data, timer;
+function el(tag, value) {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  return node;
+}
+function row(values) {
+  const node = document.createElement("tr");
+  node.append(...values.map(value => el("td", value)));
+  return node;
+}
+function metrics(id, pairs) {
+  byId(id).replaceChildren(...pairs.map(([label, value, style]) => {
+    const node = el("p", label), number = el("strong", value);
+    number.className = style || "";
+    node.append(number);
+    return node;
+  }));
+}
+function seconds(ms) { return (ms / 1000).toFixed(1) + " s"; }
+
+function render() {
+  const entry = data.cases[Number(scenario.value)];
+  const picture = entry.pictures[Number(position.value)], t = picture.t_ms;
+  const phase = entry.phases.filter(([ms]) => ms <= t).at(-1);
+  byId("time").textContent = seconds(t) + " simulated";
+  byId("fault").textContent = phase[1];
+  const pages = entry.pages.filter(page => page.reader === reader.value && page.t_ms <= t);
+  const received = pages.flatMap(page => page.ids);
+  const seen = new Set(received);
+  const lost = pages.reduce((total, page) => total + page.lost, 0);
+  const decided = entry.events.filter(event => event.t_ms <= t);
+  const last = received.at(-1) || 0;
+  metrics("delivery", [
+    ["Scenario expected", entry.expected.length], ["Engine recorded", decided.length],
+    ["Reader received", received.length], ["Overwritten", lost, lost ? "warn" : "ok"],
+    ["Duplicate delivery", received.length - seen.size], ["Last read sequence", last || "—"]
+  ]);
+  byId("reader-status").textContent = lost ? `${lost} earlier events were overwritten. The reader recovered the retained suffix.`
+    : reader.value === "reconnect" && t < entry.pictures.at(-1).t_ms ? "Reader disconnected."
+    : "Reader has no reported history gaps.";
+  byId("events").replaceChildren(...decided.slice().reverse().map(({seq, t_ms, key}) =>
+    row([seq, seconds(t_ms), key[0], key[1], key[2] + " → " + key[3],
+      seen.has(seq) ? "Received" : seq <= last ? "Overwritten" : "Pending"])));
+  const h = picture.health;
+  metrics("health", [
+    ["Engine cycle", picture.seq], ["Frames rejected", h.bad_frames],
+    ["Duplicate frames", h.duplicate_frames], ["Old frames", h.old_frames],
+    ["Skipped sequence IDs", h.skipped_sequences], ["Source restarts", h.source_restarts]
+  ]);
+  byId("beds").replaceChildren(...picture.beds.map(bed => row([
+    bed.bed, bed.online ? "Online" : "Offline", bed.stale.join(", ") || "—",
+    bed.news2 ? bed.news2.total : "Unavailable",
+    [...bed.alarms].sort((a, b) => ["HIGH", "MEDIUM", "LOW"].indexOf(a.level) -
+      ["HIGH", "MEDIUM", "LOW"].indexOf(b.level)).map(a => a.level + " " + a.src).join(", ") || "None"
+  ])));
+}
+function stop() { clearInterval(timer); timer = null; play.textContent = "Play"; }
+function selectCase() {
+  stop();
+  position.max = data.cases[Number(scenario.value)].pictures.length - 1;
+  position.value = 0;
+  render();
+}
+async function load() {
+  const response = await fetch("./results.json");
+  if (!response.ok) throw new Error("could not load results.json");
+  data = await response.json();
+  byId("provenance").textContent = data.source + " · seed " + data.seed;
+  const titles = {"link-fault": "Link loss and source restart", "eight-bed": "Eight beds alarm together",
+                  "history-rollover": "Disconnected reader and history rollover"};
+  scenario.append(...data.cases.map((entry, i) => {
+    const option = el("option", titles[entry.name]);
+    option.value = i;
+    return option;
+  }));
+  scenario.addEventListener("change", selectCase);
+  reader.addEventListener("change", render);
+  position.addEventListener("input", render);
+  play.addEventListener("click", () => {
+    if (timer) { stop(); return; }
+    if (position.value === position.max) position.value = 0;
+    play.textContent = "Pause";
+    timer = setInterval(() => {
+      position.stepUp();
+      render();
+      if (position.value === position.max) stop();
+    }, 140);
+  });
+  selectCase();
+}
+load().catch(error => { byId("provenance").textContent = "Replay unavailable: " + error.message; });
+</script>
+</body>
+</html>

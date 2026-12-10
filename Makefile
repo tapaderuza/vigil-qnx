@@ -7,7 +7,7 @@
 #
 # SPDX-License-Identifier: MIT
 
-CORE_SRC  := src/core/nmea.c src/core/vitals.c src/core/alarms.c
+CORE_SRC  := src/core/nmea.c src/core/vitals.c src/core/alarms.c src/core/udp.c
 CORE_HDR  := $(wildcard src/core/*.h)
 QNX_SRC   := src/qnx/vigild.c src/qnx/resmgr.c src/qnx/ipc.c src/qnx/http.c src/qnx/privs.c
 QNX_HDR   := $(wildcard src/qnx/*.h) src/qnx/web_index.h
@@ -49,7 +49,14 @@ $(HOST_OUT)/test_core: tests/unit/test_core.c $(CORE_SRC) $(CORE_HDR) | $(HOST_O
 $(HOST_OUT)/vg-replay: tools/vg_replay.c $(CORE_SRC) $(CORE_HDR) | $(HOST_OUT)
 	$(HOST_CC) $(HOST_CFLAGS) -o $@ tools/vg_replay.c $(CORE_SRC) -lm
 
-test: test-unit test-sim test-web
+$(HOST_OUT)/test_udp: tests/integration/udp.c $(CORE_SRC) $(CORE_HDR) | $(HOST_OUT)
+	$(HOST_CC) $(HOST_CFLAGS) -o $@ tests/integration/udp.c $(CORE_SRC) -lm
+
+.PHONY: test-udp
+test-udp: $(HOST_OUT)/test_udp
+	$(HOST_OUT)/test_udp
+
+test: test-unit test-udp test-sim test-web
 test-unit: $(HOST_OUT)/test_core
 	$(HOST_OUT)/test_core
 test-sim: $(HOST_OUT)/vg-replay
@@ -81,9 +88,27 @@ $(QNX_OUT)/vg-replay: tools/vg_replay.c $(CORE_SRC) $(CORE_HDR) | $(QNX_OUT)
 	$(QNX_CC) $(QNX_CFLAGS) -o $@ tools/vg_replay.c $(CORE_SRC) -lm
 
 STUB_FLAGS := -std=gnu11 -fsyntax-only -Wall -Wextra -Wshadow -Wformat=2 -Wno-format-nonliteral -Werror -D_GNU_SOURCE -Itests/qnx-stubs
+CLOCK_SRC := examples/clock/clock-rm.c examples/clock/clock-watch.c
+.PHONY: qnx-clock check-qnx-syntax
+qnx-clock: $(QNX_OUT)/clock-rm $(QNX_OUT)/clock-watch
+
+$(QNX_OUT)/clock-%: examples/clock/clock-%.c examples/clock/clock_ipc.h | $(QNX_OUT)
+	$(QNX_CC) $(QNX_CFLAGS) -o $@ $<
+
 check-qnx-syntax: src/qnx/web_index.h
-	for f in $(QNX_SRC) tools/vigil_ctl.c tools/vigil_watch.c tools/vigil_load.c; do $(HOST_CC) $(STUB_FLAGS) $$f || exit 1; done
+	for f in $(QNX_SRC) tools/vigil_ctl.c tools/vigil_watch.c tools/vigil_load.c $(CLOCK_SRC); do $(HOST_CC) $(STUB_FLAGS) $$f || exit 1; done
 	@echo "QNX sources type-check against the stand-in headers (this is NOT a qcc build)"
 
 clean:
 	$(RM) -r out
+
+.PHONY: integrity-lab fuzz-smoke
+
+integrity-lab: $(HOST_OUT)/vg-replay
+	python3 tools/integrity_lab.py $(HOST_OUT)/vg-replay
+
+$(HOST_OUT)/fuzz_parser: tests/integration/fuzz_parser.c $(CORE_SRC) $(CORE_HDR) | $(HOST_OUT)
+	$(HOST_CC) $(HOST_CFLAGS) -o $@ $< $(CORE_SRC) -lm
+
+fuzz-smoke: $(HOST_OUT)/fuzz_parser
+	$(HOST_OUT)/fuzz_parser
