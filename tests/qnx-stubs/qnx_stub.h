@@ -76,6 +76,7 @@ int     MsgSendPulse(int coid, int priority, int code, long value);
 int     MsgDeliverEvent(rcvid_t rcvid, const struct sigevent *event);
 int     MsgRegisterEvent(struct sigevent *event, int coid);
 int     ChannelCreate(unsigned flags);
+int     ChannelDestroy(int chid);
 int     ConnectAttach(uint32_t reserved, pid_t pid, int chid, unsigned index, int flags);
 int     ConnectDetach(int coid);
 int     TimerTimeout(clockid_t id, uint32_t flags, const struct sigevent *notify,
@@ -83,7 +84,7 @@ int     TimerTimeout(clockid_t id, uint32_t flags, const struct sigevent *notify
 
 /* ---- <sys/dispatch.h>: name_attach -------------------------------------- */
 typedef struct _dispatch dispatch_t;
-typedef struct _dispatch_context dispatch_context_t;
+typedef struct _dispatch_context { struct { rcvid_t rcvid; } message_context; } dispatch_context_t;
 typedef struct _name_attach {
     dispatch_t *dpp;
     int         chid;
@@ -156,6 +157,7 @@ typedef struct {
 
 enum _file_type { _FTYPE_ANY = 0 };
 
+#define _RESMGR_DETACH_ALL 1u
 #define _RESMGR_CONNECT_NFUNCS 12
 #define _RESMGR_IO_NFUNCS 36
 #define _RESMGR_NPARTS(n) (-(n))
@@ -176,6 +178,8 @@ int     iofunc_read_verify(resmgr_context_t *ctp, io_read_t *msg, iofunc_ocb_t *
                            int *nonblock);
 int     iofunc_write_verify(resmgr_context_t *ctp, io_write_t *msg, iofunc_ocb_t *ocb,
                             int *nonblock);
+ssize_t resmgr_msgwrite(resmgr_context_t *ctp, const void *buf, size_t size, size_t offset);
+int     resmgr_detach(dispatch_t *dpp, int id, unsigned flags);
 ssize_t resmgr_msgget(resmgr_context_t *const ctp, void *msg, size_t size, size_t offset);
 int     resmgr_attach(dispatch_t *dpp, resmgr_attr_t *attr, const char *path,
                       enum _file_type file_type, unsigned flags,
@@ -183,6 +187,8 @@ int     resmgr_attach(dispatch_t *dpp, resmgr_attr_t *attr, const char *path,
                       const resmgr_io_funcs_t *io_funcs, iofunc_attr_t *handle);
 
 dispatch_t         *dispatch_create(void);
+int                 dispatch_destroy(dispatch_t *dpp);
+void                dispatch_context_free(dispatch_context_t *ctp);
 dispatch_context_t *dispatch_context_alloc(dispatch_t *dpp);
 dispatch_context_t *dispatch_block(dispatch_context_t *ctp);
 int                 dispatch_handler(dispatch_context_t *ctp);

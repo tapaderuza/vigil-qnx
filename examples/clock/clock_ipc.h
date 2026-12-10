@@ -3,6 +3,8 @@
 #define CLOCK_IPC_H
 
 #include <signal.h>
+#include <stdint.h>
+#include <sys/iomsg.h>
 #include <sys/neutrino.h>
 
 #define CLOCK_NAME "clock"                /* name_attach() / name_open() */
