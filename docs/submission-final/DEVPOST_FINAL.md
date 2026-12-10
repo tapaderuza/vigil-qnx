@@ -1,8 +1,8 @@
 # Vigil · A patient-monitor alarm engine for QNX 8.0
 
 - **Category** Robotics & Medical
-- **Repository** https://github.com/tapaderuza/vigil-qnx
-- **Codelab** https://github.com/tapaderuza/vigil-qnx/blob/main/docs/CODELAB.md
+- **Repository** https://github.com/tapaderuza/vigil-qnx/tree/hackathon/alarm-integrity
+- **Codelab** https://github.com/tapaderuza/vigil-qnx/blob/hackathon/alarm-integrity/docs/CODELAB.md
 - **Demo video** Pending public YouTube URL after recording on the candidate guest and owner approval.
 
 ## Inspiration
@@ -35,4 +35,4 @@ Vigil uses synthetic data only. It is an engineering prototype without clinical 
 
 ## Before pasting
 
-Update the codelab URL to the public candidate revision. Add the public YouTube video and verified guest evidence for that revision. Confirm the category, account fields and application ownership with the entrant.
+Pin the codelab URL to the qualified commit before editing the entry. Add the public YouTube video and verified guest evidence for that revision. Confirm the category, account fields and application ownership with the entrant.
