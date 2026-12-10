@@ -10,6 +10,8 @@
 # Output: out/delivery/<timestamp>/{expected.txt,idle.tsv,loaded.tsv,idle.txt,loaded.txt,report.md,report.json}
 # The report describes the runs it measured; it is not a promise about any other run or machine.
 set -euo pipefail
+# Raw timing output is for private local analysis.
+umask 077
 
 QNX_SDP="${QNX_SDP:-$HOME/qnx800}"
 UDP_PORT="${UDP_PORT:-10120}"
@@ -27,7 +29,7 @@ SCEN_SECONDS="${SCEN_SECONDS:-75}"
 EXPECT_TAIL="${EXPECT_TAIL:-0}"        # seconds the host replay keeps running after the last frame (burst8close: 15, to include the expiries)
 WATCH_IDLE="${WATCH_IDLE:-25}"       # seconds without an event before vigil-watch exits (burst8 needs 40)
 STAMP="$(date +%Y%m%d-%H%M%S)-$SCENARIO"
-OUT="out/delivery/$STAMP"
+OUT="${VIGIL_PRIVATE_RESULTS:-out/delivery}/$STAMP"
 mkdir -p "$OUT"
 BIN=out/qnx-x86_64
 
@@ -77,8 +79,9 @@ trial() {   # trial NAME WITH_LOAD
     {
         echo "trial:      $name"
         echo "date:       $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-        echo "commit:     $(git rev-parse --short HEAD)$(git diff --quiet || echo '+uncommitted')"
+        echo "commit:     $(git rev-parse HEAD)$(git diff --quiet HEAD || echo '+uncommitted')"
         echo "guest:      $(vm uname -a)"
+        echo "host:       $(uname -smr); $(awk -F: '/model name/ {print $2; exit}' /proc/cpuinfo)"
         echo "qemu:       $(ps -o args= -C qemu-system-x86_64 | head -1 | cut -c1-200)"
         echo "scenario:   $SCENARIO, speed 1, UDP port $UDP_PORT, 2 virtual CPUs (QEMU -smp 2), user-mode networking"
         echo "priorities: engine 40, resmgr 25, ingest 20, vigil-watch 10 (on -p10)"
@@ -99,5 +102,5 @@ trial loaded yes
 echo "== report"
 python3 tools/delivery_report.py --duration "$SCEN_SECONDS" --expected "$OUT/expected.txt" \
     --history "idle=$OUT/idle.history.txt" --history "loaded=$OUT/loaded.history.txt" --run "idle=$OUT/idle.tsv" --run "loaded=$OUT/loaded.tsv" \
-    --notes "idle=$OUT/idle.txt" --notes "loaded=$OUT/loaded.txt" --out "$OUT/report" || echo "(the report flags a difference: read it)"
+    --notes "idle=$OUT/idle.txt" --notes "loaded=$OUT/loaded.txt" --out "$OUT/report"
 echo "report: $OUT/report.md"

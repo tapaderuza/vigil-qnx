@@ -19,8 +19,8 @@ All timestamps are `CLOCK_MONOTONIC` of the same guest, so no clock synchronisat
 
 | Point | Where | Meaning |
 |---|---|---|
-| D | `vigild.c`, `on_tick`, right after `vg_engine_step()` and the events are pushed | the transition is decided |
-| N | `vigild.c`, right after `notify_subscribers()` | the secure event has been delivered to the kernel |
+| D | `vigild.c`, `on_tick`, right after `vg_engine_step()` and before inserting the events | the transition is decided |
+| N | `vigild.c`, right after `notify_subscribers()` | completion of successful batch notification attempts |
 | R1 | `vigil_watch.c`, right after `MsgReceive()` returns the pulse | the consumer woke up |
 | R2 | `vigil_watch.c`, right after the reply carrying the events returns | the consumer holds the event record |
 
@@ -101,6 +101,13 @@ It builds, deploys, runs the trial idle and then with `vigil-load` (two SCHED_FI
   one engine cycle; `burst8close`: 120 of 120, 56 of them in one cycle (48 closures, 8 sensor warnings). No duplicates,
   no losses; history and `vigil-watch` agree with the expected list by identity (bed, source, previous, new).
 * **Numbers are not published.** QNX's non-commercial licence (section 4.6(i)) requires written approval to
-  publish performance results; the organisers' answer in the forum thread is still pending. Until it arrives,
-  public materials describe the method and say a run passed or failed, not how fast. A run describes only that
+  publish performance results; see the organizer's clarification below. The delivery traces remain private. A run describes only that
   run, on that machine, under that load.
+
+## Current interpretation and trace limits
+
+The organizer's public reply allows counts and fault-injection findings about the entrant's own application. It excludes evaluations of QNX-provided software such as its RTOS and middleware. This mixed kernel/application trace stays private. Publish only application functionality, application test counts, and the method described here. [Organizer discussion](https://qnx.devpost.com/forum_topics/45882-can-hackathon-entries-publish-latency-measurements-made-on-qnx-8-0).
+
+The D stamp is captured directly after the engine step, before history insertion, logging and snapshot publication. The N stamp indicates completion of a batch notification attempt with no detected errors. It cannot identify any individual enqueue instant, and this stamp is absent when a notification attempt failed in that cycle. R1 identifies the wake observed by the reader. A drain can return events from more cycles than the pulse signalled. A wake earlier than the decision is excluded from that event's D-to-R1 statistics. R2 is observed once per successful page reply. A reconnect or catch-up read can provide R2 without an associated R1. The confirmation observation is evaluated separately in the engine's millisecond clock and includes evaluation granularity.
+
+Use `VIGIL_PRIVATE_RESULTS` to point outside a checkout, preferably to a private local directory. Results include sample count, linearly interpolated p50/p95/p99, observed maximum and population standard deviation as the variability measure. Record exact commit, OS build, compiler version, CPU model and vCPU pinning, emulator/acceleration settings and observed effective thread priorities in the private run record. Keep the load parameters and note VM scheduling, sampling granularity, batching, queue loss and warm-up. An observed maximum is a property of that run. The trial's estimated sender cutoff is sensitive to the first matching transition. Use an explicit scenario boundary and check complete event identities before drawing conclusions. The scripts do not establish hard real-time bounds.

@@ -98,8 +98,14 @@ def stats(values: List[float]) -> Optional[dict]:
     if not values:
         return None
     v = sorted(values)
-    p95 = v[min(len(v) - 1, int(round(0.95 * (len(v) - 1))))]
-    return {"n": len(v), "min": v[0], "median": statistics.median(v), "p95": p95, "max": v[-1]}
+    def percentile(q: float) -> float:
+        index = q * (len(v) - 1)
+        low = int(index)
+        fraction = index - low
+        return v[low] + fraction * (v[min(low + 1, len(v) - 1)] - v[low])
+
+    return {"n": len(v), "min": v[0], "median": percentile(0.50), "p95": percentile(0.95),
+            "p99": percentile(0.99), "max": v[-1], "jitter_stdev": statistics.pstdev(v)}
 
 
 def analyse(expected: List[Key], run: dict, first_expected_s: float = 0.0, duration_s: float = 0.0,
@@ -121,6 +127,7 @@ def analyse(expected: List[Key], run: dict, first_expected_s: float = 0.0, durat
     for e in ev:
         ticks.setdefault(e["t_decided"], []).append(e)
     batches = Counter(len(v) for v in ticks.values())
+    timing_events = [e for e in run["events"] if e["t_decided"]]
     empty_pulses = sum(1 for p in run["pulses"] if p["n"] == 0)  # a pulse that found nothing new was coalesced earlier
     drains: Dict[int, set] = {}
     for e in ev:
@@ -128,7 +135,7 @@ def analyse(expected: List[Key], run: dict, first_expected_s: float = 0.0, durat
     multi_tick_drains = sum(1 for s in drains.values() if len(s) > 1)
 
     def us(a: str, b: str) -> List[float]:
-        return [(x[b] - x[a]) / 1000.0 for x in ev]
+        return [(x[b] - x[a]) / 1000.0 for x in timing_events if x[a] and x[b] >= x[a]]
 
     seqs = Counter(e["seq"] for e in run["events"])
     return {
@@ -143,7 +150,7 @@ def analyse(expected: List[Key], run: dict, first_expected_s: float = 0.0, durat
         "decided_to_notified_us": stats(us("t_decided", "t_notified")),
         "decided_to_pulse_us": stats(us("t_decided", "t_pulse")),
         "decided_to_event_us": stats(us("t_decided", "t_event")),
-        "confirmation_delay_ms": stats([e["decided_ms"] - e["cond_ms"] for e in ev if e["cond_ms"]]),
+        "confirmation_delay_ms": stats([e["decided_ms"] - e["cond_ms"] for e in timing_events if e["decided_ms"] >= e["cond_ms"]]),
         "engine_cycles_with_transitions": len(ticks),
         "batch_sizes": {str(k): v for k, v in sorted(batches.items())},
         "pulses": len(run["pulses"]), "pulses_without_news": empty_pulses,
@@ -155,7 +162,8 @@ def analyse(expected: List[Key], run: dict, first_expected_s: float = 0.0, durat
 def fmt_stats(s: Optional[dict], unit: str) -> str:
     if not s:
         return "no data"
-    return f"n={s['n']}  min {s['min']:.1f}  median {s['median']:.1f}  p95 {s['p95']:.1f}  max {s['max']:.1f} {unit}"
+    return (f"n={s['n']}  min {s['min']:.1f}  p50 {s['median']:.1f}  p95 {s['p95']:.1f}  p99 {s['p99']:.1f}  "
+            f"observed max {s['max']:.1f}  population SD {s['jitter_stdev']:.1f} {unit}")
 
 
 def render(expected: List[Key], results: Dict[str, dict], notes: Dict[str, str]) -> str:

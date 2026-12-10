@@ -526,10 +526,16 @@ int main(int argc, char **argv)
     }
 
     pthread_mutexattr_t ma;
-    pthread_mutexattr_init(&ma);
-    pthread_mutexattr_setprotocol(&ma, PTHREAD_PRIO_INHERIT);
-    pthread_mutex_init(&g_pub_lock, &ma);
-    pthread_mutexattr_destroy(&ma);
+    int lock_error = pthread_mutexattr_init(&ma);
+    if (lock_error == 0) {
+        lock_error = pthread_mutexattr_setprotocol(&ma, PTHREAD_PRIO_INHERIT);
+        if (lock_error == 0) lock_error = pthread_mutex_init(&g_pub_lock, &ma);
+        pthread_mutexattr_destroy(&ma);
+    }
+    if (lock_error != 0) {
+        vgd_log(SLOG2_CRITICAL, "cannot initialize the priority-inheriting snapshot mutex: %s", strerror(lock_error));
+        return 1;
+    }
 
     vg_beds_init(&g_beds);
     vg_alarm_cfg_t cfg_default;
