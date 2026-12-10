@@ -1,5 +1,7 @@
 # Demo video (about 2 minutes) and gallery captions
 
+> Earlier draft. See the [candidate materials](submission-final/VIDEO_SCRIPT.md) for the current text and release gates.
+
 Every capture carries a label on screen: **HOST** (the dashboard served by the fake daemon or by vigild on a PC),
 **REPLAY** (`?src=` recorded data) or **QNX** (terminal or dashboard of the QNX 8.0 guest). Enlarge the text: browser
 zoom 175 % for the dashboard, terminal font 20 pt or more, and crop to one bed or one line, because Devpost's embedded

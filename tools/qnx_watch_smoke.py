@@ -11,7 +11,7 @@ import time
 
 from integrity_lab import burst
 
-EVENT = re.compile(r"^#(\d+)\s+\S+ bed (\d+)\s+(\S+)\s+(\w+) -> (\w+)", re.M)
+EVENT = re.compile(r"^#(\d+)\s+\S+\s+bed (\d+)\s+(\S+)\s+(\w+) -> (\w+)", re.M)
 GAP = re.compile(r"\(missed (\d+) events; history overwritten\)")
 
 

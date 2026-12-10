@@ -1,5 +1,7 @@
 # Devpost submission text and video script (QNX Global Hackathon)
 
+> Earlier draft. See the [candidate materials](submission-final/DEVPOST_FINAL.md) for the current text and release gates.
+
 Category to select: **Robotics & Medical**. Also tick the bonus prizes that apply: *Best use of
 QNX-specific technologies* and *Best Codelab/Tutorial* (URL of the codelab: docs/CODELAB.md published).
 
