@@ -1,12 +1,20 @@
 # Vigil: a patient-monitor alarm engine for QNX 8.0
 
-Vigil watches the vital signs of a ward and raises alarms the way a safety-critical system should:
-with priorities, with a confirmation delay so one noisy sample does not raise an alarm, and with a freshness
-rule: a reading that stops arriving is not shown as live. It runs on **QNX 8.0** (x86_64 under QEMU, and aarch64le for Raspberry Pi 4/5).
-Category: *Robotics & Medical*.
+Vigil is a synthetic patient-monitor alarm engine for QNX 8.0. It follows eight beds, distinguishes expired input from a live reading, and gives alarm consumers a numbered history they can resume. If a reader falls behind the history capacity, Vigil exposes the gap.
 
-> Illustrative software, not a medical device. It uses synthetic patients only and must not be used
-> for patient care.
+**QNX Global Hackathon · Robotics & Medical.** Engineering prototype for synthetic data, without clinical validation or medical-device certification.
+
+[Five-minute judge quickstart](docs/submission-final/JUDGE_QUICKSTART.md) · [Judging evidence](docs/submission-final/JUDGING_EVIDENCE.md) · [QNX clock codelab](docs/CODELAB.md)
+
+## Reproduce the alarm integrity demo
+
+```sh
+python3 -m pip install -r requirements-dev.txt
+make test integrity-lab
+python3 -m http.server 8765 --bind 127.0.0.1 --directory out/alarm-lab
+```
+
+Open <http://127.0.0.1:8765/> and select **Disconnected reader and history rollover**. Choose **Reconnect at end** and move the slider to the end. The replay's expected and observed records, retained suffix and explicit gap are all available as JSON. This view runs on a host using the compiled C core and portable history readers. See [the fault report](docs/submission-final/FAULT_INJECTION_REPORT.md) for the separation between portable observations and guest verification.
 
 ## What it does
 
@@ -35,26 +43,9 @@ Category: *Robotics & Medical*.
   an operator pause that state for a fixed time; the visual indication never pauses. A real speaker or
   nurse-call output is left to the integrator.
 
-## Why QNX
+## Why QNX 8.0
 
-| QNX feature | Where | What it buys |
-|---|---|---|
-| Timer **pulses** (`timer_create` + `SIGEV_PULSE`) | `src/qnx/vigild.c` | the alarm engine wakes on a kernel-delivered 10 Hz pulse; its own wake latency is measured every cycle (`deadline_overruns` counts engine wakes that were more than one period late; it does not cover publishing or notification) |
-| **Fixed priorities** (SCHED_FIFO 40 / 25 / 20 / 10) | `vgd_spawn()` | engine preempts the resource manager, which preempts ingest, which preempts the web view |
-| **Synchronous message passing** (`name_attach`, `MsgSend`, `MsgReceive`, `MsgReply`) | `vigild.c`, `ipc.c` | the engine owns the decision state and is fed by messages from ingest and clients; one priority-inheriting mutex guards the published snapshot that readers copy |
-| **Secure events** (`MsgRegisterEvent`, `MsgDeliverEvent`) | `tools/vigil_watch.c` | alarm changes pushed to a nurse-station client with no polling; only the daemon can fire the event |
-| **Resource manager** (`resmgr_attach`, `iofunc_*`) | `src/qnx/resmgr.c` | `cat /dev/vigil/alarms`; `echo "hr_high_med 110" > /dev/vigil/config` |
-| Priority-inheriting mutex, slog2, mlockall | `vigild.c` | bounded readers, an audit trail of every alarm, no page faults |
-| **Least privilege** with process-manager abilities (`procmgr_ability`, deny + lock) | `src/qnx/privs.c` | vigild needs root only to set up. Once its threads hold their channel, `/dev/vigil` paths and sockets, it denies and locks, for root and non-root alike, spawn, fork, setuid, new path names, physical memory, port I/O, interrupts, setting the clock, reboot and cross-process debug. Locked abilities cannot come back, so a compromised monitor cannot start programs or touch hardware. It proves it at start-up: a spawn attempt must fail with EPERM (logged to slog2). `-L` keeps the abilities for debugging |
-
-```
- UDP vital-sign frames            (priority 20)                 (priority 40)
- ─────────────────────►  ingest thread ──MsgSend──►  ALARM ENGINE  ◄── 10 Hz timer pulse
-                         decode + checksum           beds, limits, NEWS2,     ▲   ▲
-                                                     delays, technical alarms │   │ MsgSend / MsgDeliverEvent
- /dev/vigil/{beds,alarms,stats,events,config} ◄── resmgr thread (25) ─────────┘   │
- http://host:8080  bedside dashboard + /api/*   ◄── http thread (10) ──────────────┘   vigil-ctl, vigil-watch
-```
+A QNX timer pulse drives the alarm owner independently of incoming samples. Native synchronous IPC delivers parsed frames and controls to that owner. Secure events wake consumers independently, while retrieval by sequence reconciles the actual records. Resource managers expose queryable device paths, the snapshot mutex requests priority inheritance, and the daemon locks a set of process-manager abilities after setup. See the [architecture and evidence table](docs/submission-final/JUDGING_EVIDENCE.md) for source locations and verification status.
 
 ## No AI in the alarm path, on purpose
 
@@ -74,7 +65,7 @@ Alarms that wake a nurse must be explainable and repeatable, so Vigil decides wi
 
 ```bash
 sudo bash scripts/setup-wsl.sh     # Ubuntu 24.04 / WSL2: gcc, QEMU, pytest
-make test                           # 156 C checks + 45 pytest tests + 11 dashboard tests
+make test                           # C, loopback UDP, Python scenarios and dashboard freshness
 source ~/qnx800/qnxsdp-env.sh       # QNX SDP 8.0 (free, QNX Everywhere)
 make qnx                            # qcc -Vgcc_ntox86_64 ; QNX_ARCH=aarch64le for the Pi
 bash scripts/qnx-demo.sh ward       # boots QNX in QEMU, runs the tests ON QNX, streams a ward
@@ -92,9 +83,9 @@ slog2info -b vigil                  # audit trail
 
 Feed it with `python3 sim/vigil_sim.py send ward --host <vm-ip> --speed 20`.
 
-## Verified on QNX 8.0
+## Historical QNX 8.0 verification
 
-See `docs/QNX_RUN.md`: built with `qcc` (`-Werror`), all 149 core checks executed on QNX, the `ward`
+Earlier revisions are recorded in [the guest run log](docs/QNX_RUN.md): built with `qcc` (`-Werror`), all 149 core checks executed on QNX, the `ward`
 scenario streamed over UDP, a flood with corrupt frames, live configuration through the resource manager.
 Running the host tests on the target also exposed a real platform difference: `strtod("36.8")` on
 QNX 8.0 is one ulp above the compiler's literal. Vigil normalises vital signs to one decimal, so
@@ -103,8 +94,13 @@ decisions are identical on every platform.
 ## Delivery measurement
 
 `docs/DELIVERY.md` describes how to measure the time from a decided alarm transition to its reception by
-`vigil-watch` (`scripts/qnx-delivery.sh`). No figures are published here: the QNX non-commercial licence asks for
-written approval first, and the organisers' answer is pending.
+`vigil-watch` (`scripts/qnx-delivery.sh`). Mixed QNX timing traces stay private. The [organizer clarification](https://qnx.devpost.com/forum_topics/45882-can-hackathon-entries-publish-latency-measurements-made-on-qnx-8-0) allows results about the entrant's own software.
+
+## Input and recovery contract
+
+Legacy frames are `$VGVIT,bed,hr,spo2,rr,sbp,temp,acvpu,o2*HH`. For a sequenced source append `,epoch,sequence` before the checksum. Use positive 32-bit integers, a single producer per bed and an increasing epoch when a producer restarts. After accepting a sequenced frame for a bed, the daemon rejects older epochs and legacy frames for that bed. `/dev/vigil/stats` exposes duplicate, old and skipped-ID counts. The checksum does not authenticate a source.
+
+Use `vigil-watch -s LAST_SEQ` to resume within the current daemon lifetime. It reports overwritten events and outputs the remaining records with their IDs. Rebuild and deploy the daemon and CLI clients together because the native reply layout changed. See [known limitations](docs/submission-final/KNOWN_LIMITATIONS.md).
 
 ## Licence
 
